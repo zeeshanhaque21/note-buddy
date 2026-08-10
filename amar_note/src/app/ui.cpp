@@ -690,7 +690,7 @@ void showOtaFailed(const char* msg) {
   else drawStrC(100, 118, "flash failed", 1, BLACK);
   hline(0, 179, W, BLACK);
   fillRect(0, 180, W, 20, WHITE);
-  const char* hint = "press any button";
+  const char* hint = "restarting...";
   drawStrC(100, 186, hint, 1, BLACK);
   refresh();
 }
