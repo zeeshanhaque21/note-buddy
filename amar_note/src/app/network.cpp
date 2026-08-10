@@ -968,14 +968,13 @@ static void otaTask(void* /*param*/) {
     showOtaFailed("flash failed");
     Serial.println("[OTA] flash failed");
 
-    // Wait for either button to be pressed before handing control back.
-    // Both pins are active-LOW (INPUT_PULLUP), same as the rest of the codebase.
-    while (digitalRead(BTN_REC) == HIGH && digitalRead(BTN_PWR) == HIGH) {
-      delay(20);
-    }
-    // Brief debounce, then let the port loop continue normally.
-    delay(80);
+    // Do not leave the device indefinitely on an error screen.
+    // The current installed firmware remains valid, so reboot normally.
+    delay(3000);
+    ESP.restart();
   }
+
+  // ESP.restart() should not return, but keep task cleanup as a safeguard.
   vTaskDelete(nullptr);
 }
 
