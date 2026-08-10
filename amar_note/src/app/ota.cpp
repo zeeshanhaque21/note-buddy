@@ -69,7 +69,8 @@ bool otaCheckGithub(String& latestTag, String& assetUrl, size_t& assetSize) {
       if (line == "\r" || line.length() == 0) inBody = true;
       if (line.startsWith("HTTP/") && line.indexOf(" 200 ") < 0) {
         Serial.printf("[OTA] GitHub API: %s\n", line.c_str());
-        client.stop(); return false;
+        client.stop();
+        return false;
       }
     } else {
       body += line;
@@ -78,14 +79,24 @@ bool otaCheckGithub(String& latestTag, String& assetUrl, size_t& assetSize) {
   }
   client.stop();
 
-  if (body.length() == 0) { Serial.println("[OTA] empty GitHub response"); return false; }
+  if (body.length() == 0) {
+    Serial.println("[OTA] empty GitHub response");
+    return false;
+  }
 
   DynamicJsonDocument doc(8192);
-  if (deserializeJson(doc, body)) { Serial.println("[OTA] JSON parse error"); return false; }
+  if (deserializeJson(doc, body)) {
+    Serial.println("[OTA] JSON parse error");
+    return false;
+  }
 
   latestTag = doc["tag_name"] | "";
-  if (latestTag.length() == 0) { Serial.println("[OTA] no tag_name"); return false; }
+  if (latestTag.length() == 0) {
+    Serial.println("[OTA] no tag_name");
+    return false;
+  }
 
+  assetUrl = "";
   assetSize = 0;
   JsonArray assets = doc["assets"].as<JsonArray>();
   for (JsonObject asset : assets) {
@@ -97,8 +108,8 @@ bool otaCheckGithub(String& latestTag, String& assetUrl, size_t& assetSize) {
     }
   }
 
-  if (assetUrl.length() == 0) {
-    Serial.printf("[OTA] release %s has no .bin asset\n", latestTag.c_str());
+  if (assetUrl.length() == 0 || assetSize == 0) {
+    Serial.printf("[OTA] release %s has no sized .bin asset\n", latestTag.c_str());
     return false;
   }
 
@@ -107,103 +118,132 @@ bool otaCheckGithub(String& latestTag, String& assetUrl, size_t& assetSize) {
   return isNewer(latestTag, FIRMWARE_VERSION);
 }
 
-// ─── streamToFlash ───────────────────────────────────────────────────────────────
-//
-// Streams bytes from `client` into the OTA partition.
-//
-// chunked=true  : server sent Transfer-Encoding: chunked (HTTP/1.1 default).
-//   Each chunk is preceded by a hex size line + CRLF and followed by CRLF.
-//   We strip those framing bytes before passing data to Update.write().
-//   A chunk size of 0 signals end-of-body.
-//
-// chunked=false : server sent Content-Length with a plain body (HTTP/1.0
-//   style or Connection: close without chunking). Read until close.
-//
-// `totalBytes` is the true firmware size from the GitHub API JSON — used
-// only as the denominator for progressCb.
+// ─── streamToFlash ───────────────────────────────────────────────────────────
+// `totalBytes` is the size reported by the GitHub release asset API. It is both
+// the progress denominator and the required byte count before Update.end().
 static bool streamToFlash(WiFiClientSecure& client, size_t totalBytes,
-                           bool chunked,
-                           void (*progressCb)(size_t, size_t),
-                           uint32_t timeoutMs = 120000) {
+                          bool chunked,
+                          void (*progressCb)(size_t, size_t),
+                          uint32_t timeoutMs = 120000) {
+  if (totalBytes == 0) {
+    Serial.println("[OTA] asset size is unknown; refusing to flash");
+    return false;
+  }
+
   if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) {
     Serial.printf("[OTA] Update.begin failed: %s\n", Update.errorString());
     return false;
   }
 
+  auto fail = [](const char* reason, size_t written, size_t expected) {
+    Serial.printf("[OTA] %s: %u / %u bytes\n",
+                  reason, (unsigned)written, (unsigned)expected);
+    Update.abort();
+    return false;
+  };
+
+  auto writeBytes = [&](const uint8_t* buf, size_t count, size_t& written) {
+    if (count == 0 || written + count > totalBytes) {
+      Serial.printf("[OTA] invalid body length: %u + %u > %u\n",
+                    (unsigned)written, (unsigned)count, (unsigned)totalBytes);
+      Update.abort();
+      return false;
+    }
+    if (Update.write(buf, count) != count) {
+      Serial.printf("[OTA] write error: %s\n", Update.errorString());
+      Update.abort();
+      return false;
+    }
+    written += count;
+    if (progressCb) progressCb(written, totalBytes);
+    return true;
+  };
+
+  uint8_t buf[1024];
   size_t written = 0;
   uint32_t deadline = millis() + timeoutMs;
 
   if (chunked) {
-    // ── RFC 7230 §4.1 chunked decoding ────────────────────────────────────
-    // Format: <hex-size>CRLF <data>CRLF  ...  0CRLF CRLF
-    uint8_t buf[1024];
-    while (millis() < deadline) {
-      // Wait for at least one byte (chunk-size line)
+    // RFC 7230 §4.1: <hex-size>CRLF<data>CRLF ... 0CRLF CRLF.
+    while (millis() < deadline && written < totalBytes) {
       while (!client.available() && client.connected() && millis() < deadline) delay(5);
-      if (!client.available()) break;
+      if (!client.available()) return fail("chunk header timeout", written, totalBytes);
 
-      // Read chunk-size line (hex digits, possibly followed by chunk-extension, then CRLF)
       String sizeLine = client.readStringUntil('\n');
       sizeLine.trim();
-      // Strip any chunk-extension (";") before parsing
       int semi = sizeLine.indexOf(';');
       if (semi >= 0) sizeLine = sizeLine.substring(0, semi);
-      size_t chunkSize = (size_t)strtoul(sizeLine.c_str(), nullptr, 16);
+      if (sizeLine.length() == 0) return fail("empty chunk header", written, totalBytes);
 
-      if (chunkSize == 0) break;  // last-chunk
+      char* endPtr = nullptr;
+      size_t chunkSize = (size_t)strtoul(sizeLine.c_str(), &endPtr, 16);
+      if (endPtr == sizeLine.c_str() || *endPtr != '\0') {
+        return fail("invalid chunk header", written, totalBytes);
+      }
+      if (chunkSize == 0) break;
+      if (chunkSize > totalBytes - written) {
+        return fail("chunk exceeds asset size", written, totalBytes);
+      }
 
-      // Read exactly chunkSize bytes
       size_t remaining = chunkSize;
       while (remaining > 0 && millis() < deadline) {
         while (!client.available() && client.connected() && millis() < deadline) delay(5);
-        if (!client.available()) break;
-        size_t toRead = remaining < sizeof(buf) ? remaining : sizeof(buf);
+        if (!client.available()) return fail("chunk body timeout", written, totalBytes);
+
+        size_t toRead = min(remaining, sizeof(buf));
         int n = client.read(buf, toRead);
         if (n <= 0) continue;
-        if (Update.write(buf, n) != (size_t)n) {
-          Serial.printf("[OTA] write error: %s\n", Update.errorString());
-          Update.abort(); return false;
-        }
-        written += n;
-        remaining -= n;
-        if (progressCb) progressCb(written, totalBytes > 0 ? totalBytes : written);
+        if (!writeBytes(buf, (size_t)n, written)) return false;
+        remaining -= (size_t)n;
       }
-      // Consume trailing CRLF after chunk data
-      client.readStringUntil('\n');
+      if (remaining != 0) return fail("short chunk", written, totalBytes);
+
+      // Consume the CRLF after this chunk body.
+      String crlf = client.readStringUntil('\n');
+      if (crlf != "\r" && crlf.length() != 0) {
+        return fail("missing chunk delimiter", written, totalBytes);
+      }
     }
   } else {
-    // ── Plain body: read until connection closes ───────────────────────────
-    uint8_t buf[1024];
-    while (client.available() || (client.connected() && millis() < deadline)) {
-      if (!client.available()) { delay(5); continue; }
-      int n = client.read(buf, sizeof(buf));
-      if (n <= 0) continue;
-      if (Update.write(buf, n) != (size_t)n) {
-        Serial.printf("[OTA] write error: %s\n", Update.errorString());
-        Update.abort(); return false;
+    // A plain HTTP body must provide every byte advertised by the release API.
+    // Connection closure before that count is an incomplete transfer, never EOF.
+    while (written < totalBytes && millis() < deadline) {
+      if (!client.available()) {
+        if (!client.connected()) break;
+        delay(5);
+        continue;
       }
-      written += n;
-      if (progressCb) progressCb(written, totalBytes > 0 ? totalBytes : written);
+
+      size_t toRead = min(totalBytes - written, sizeof(buf));
+      int n = client.read(buf, toRead);
+      if (n <= 0) continue;
+      if (!writeBytes(buf, (size_t)n, written)) return false;
     }
   }
 
-  Serial.printf("[OTA] written %u bytes\n", (unsigned)written);
+  if (written != totalBytes) return fail("incomplete download", written, totalBytes);
 
+  Serial.printf("[OTA] written %u bytes\n", (unsigned)written);
   if (!Update.end(true)) {
     Serial.printf("[OTA] Update.end failed: %s\n", Update.errorString());
+    Update.abort();
     return false;
   }
+
   Serial.printf("[OTA] flash complete (%u bytes)\n", (unsigned)written);
   return true;
 }
 
-// ─── otaDownloadAndFlash ──────────────────────────────────────────────────────────
-bool otaDownloadAndFlash(const String& browserDownloadUrl,
-                         size_t assetSize,
-                         void (*progressCb)(size_t, size_t)) {
-
+// ─── Single download attempt ─────────────────────────────────────────────────
+static bool otaDownloadAndFlashOnce(const String& browserDownloadUrl,
+                                    size_t assetSize,
+                                    void (*progressCb)(size_t, size_t)) {
   if (!browserDownloadUrl.startsWith("https://")) {
     Serial.println("[OTA] URL must be https");
+    return false;
+  }
+  if (assetSize == 0) {
+    Serial.println("[OTA] GitHub asset size is missing");
     return false;
   }
 
@@ -214,35 +254,48 @@ bool otaDownloadAndFlash(const String& browserDownloadUrl,
     path = (slash >= 0) ? rest.substring(slash) : "/";
   };
 
-  // Captures status, Content-Length, Location, and Transfer-Encoding
   auto readHeaders = [](WiFiClientSecure& c, int& code, size_t& clen,
                         String& loc, bool& isChunked, uint32_t timeoutMs) {
     uint32_t deadline = millis() + timeoutMs;
-    while (!c.available() && millis() < deadline) delay(20);
+    while (!c.available() && c.connected() && millis() < deadline) delay(20);
     while (c.available() || (c.connected() && millis() < deadline)) {
       if (!c.available()) { delay(5); continue; }
       String line = c.readStringUntil('\n');
       line.trim();
       if (line.length() == 0) break;
+
       if (line.startsWith("HTTP/")) {
-        int s1 = line.indexOf(' '), s2 = line.indexOf(' ', s1 + 1);
+        int s1 = line.indexOf(' ');
+        int s2 = line.indexOf(' ', s1 + 1);
         code = line.substring(s1 + 1, s2 > 0 ? s2 : line.length()).toInt();
-      } else {
-        // Case-insensitive header matching
-        String lline = line;
-        lline.toLowerCase();
-        if (lline.startsWith("content-length:")) {
-          clen = (size_t)line.substring(line.indexOf(':') + 1).toInt();
-        } else if (lline.startsWith("location:") && loc.length() == 0) {
-          loc = line.substring(line.indexOf(':') + 1);
-          loc.trim();
-        } else if (lline.startsWith("transfer-encoding:")) {
-          String te = line.substring(line.indexOf(':') + 1);
-          te.trim(); te.toLowerCase();
-          if (te == "chunked") isChunked = true;
-        }
+        continue;
+      }
+
+      String lower = line;
+      lower.toLowerCase();
+      if (lower.startsWith("content-length:")) {
+        clen = (size_t)line.substring(line.indexOf(':') + 1).toInt();
+      } else if (lower.startsWith("location:") && loc.length() == 0) {
+        loc = line.substring(line.indexOf(':') + 1);
+        loc.trim();
+      } else if (lower.startsWith("transfer-encoding:")) {
+        String te = line.substring(line.indexOf(':') + 1);
+        te.trim();
+        te.toLowerCase();
+        if (te.indexOf("chunked") >= 0) isChunked = true;
       }
     }
+  };
+
+  auto request = [&](WiFiClientSecure& c, const String& host, const String& path) {
+    c.printf(
+      "GET %s HTTP/1.1\r\n"
+      "Host: %s\r\n"
+      "User-Agent: AmarNote/" FIRMWARE_VERSION "\r\n"
+      "Accept: application/octet-stream\r\n"
+      "Connection: close\r\n\r\n",
+      path.c_str(), host.c_str()
+    );
   };
 
   String host, path;
@@ -258,14 +311,7 @@ bool otaDownloadAndFlash(const String& browserDownloadUrl,
     Serial.printf("[OTA] connect failed: %s\n", host.c_str());
     return false;
   }
-
-  client.printf(
-    "GET %s HTTP/1.1\r\n"
-    "Host: %s\r\n"
-    "User-Agent: AmarNote/" FIRMWARE_VERSION "\r\n"
-    "Connection: close\r\n\r\n",
-    path.c_str(), host.c_str()
-  );
+  request(client, host, path);
 
   int httpCode = 0;
   size_t contentLength = 0;
@@ -275,53 +321,90 @@ bool otaDownloadAndFlash(const String& browserDownloadUrl,
   Serial.printf("[OTA] HTTP %d  content-length=%u  asset-size=%u  chunked=%d\n",
                 httpCode, (unsigned)contentLength, (unsigned)assetSize, (int)isChunked);
 
-  // ── Follow one redirect ──────────────────────────────────────────────────────
   if (httpCode >= 300 && httpCode < 400) {
     client.stop();
-    if (location.length() == 0) { Serial.println("[OTA] redirect with no Location"); return false; }
-    if (!location.startsWith("https://")) { Serial.println("[OTA] non-HTTPS redirect"); return false; }
-
-    Serial.printf("[OTA] following redirect to: %s\n", location.c_str());
-
-    String rHost, rPath;
-    parseUrl(location, rHost, rPath);
-
-    WiFiClientSecure c2;
-    c2.setCACertBundle(x509_crt_bundle_start,
-                       (size_t)(x509_crt_bundle_end - x509_crt_bundle_start));
-    c2.setHandshakeTimeout(20);
-    if (!c2.connect(rHost.c_str(), 443, 20000)) {
-      Serial.printf("[OTA] redirect connect failed: %s\n", rHost.c_str()); return false;
+    if (location.length() == 0) {
+      Serial.println("[OTA] redirect with no Location");
+      return false;
     }
-    c2.printf(
-      "GET %s HTTP/1.1\r\n"
-      "Host: %s\r\n"
-      "User-Agent: AmarNote/" FIRMWARE_VERSION "\r\n"
-      "Connection: close\r\n\r\n",
-      rPath.c_str(), rHost.c_str()
-    );
+    if (!location.startsWith("https://")) {
+      Serial.println("[OTA] non-HTTPS redirect");
+      return false;
+    }
 
-    httpCode = 0; contentLength = 0; location = ""; isChunked = false;
-    readHeaders(c2, httpCode, contentLength, location, isChunked, 20000);
-    Serial.printf("[OTA] CDN HTTP %d  size=%u  chunked=%d\n",
-                  httpCode, (unsigned)contentLength, (int)isChunked);
+    String redirectHost, redirectPath;
+    parseUrl(location, redirectHost, redirectPath);
+    Serial.printf("[OTA] following redirect to: %s\n", redirectHost.c_str());
+
+    WiFiClientSecure cdnClient;
+    cdnClient.setCACertBundle(x509_crt_bundle_start,
+                              (size_t)(x509_crt_bundle_end - x509_crt_bundle_start));
+    cdnClient.setHandshakeTimeout(20);
+    if (!cdnClient.connect(redirectHost.c_str(), 443, 20000)) {
+      Serial.printf("[OTA] redirect connect failed: %s\n", redirectHost.c_str());
+      return false;
+    }
+    request(cdnClient, redirectHost, redirectPath);
+
+    httpCode = 0;
+    contentLength = 0;
+    location = "";
+    isChunked = false;
+    readHeaders(cdnClient, httpCode, contentLength, location, isChunked, 20000);
+    Serial.printf("[OTA] CDN HTTP %d  size=%u  asset-size=%u  chunked=%d\n",
+                  httpCode, (unsigned)contentLength, (unsigned)assetSize, (int)isChunked);
 
     if (httpCode != 200) {
-      Serial.printf("[OTA] CDN error %d\n", httpCode); c2.stop(); return false;
+      Serial.printf("[OTA] CDN error %d\n", httpCode);
+      cdnClient.stop();
+      return false;
+    }
+    if (!isChunked && contentLength != 0 && contentLength != assetSize) {
+      Serial.printf("[OTA] CDN size mismatch: header=%u asset=%u\n",
+                    (unsigned)contentLength, (unsigned)assetSize);
+      cdnClient.stop();
+      return false;
     }
 
-    bool ok = streamToFlash(c2, assetSize, isChunked, progressCb);
-    c2.stop();
+    bool ok = streamToFlash(cdnClient, assetSize, isChunked, progressCb);
+    cdnClient.stop();
     return ok;
   }
 
-  // ── Direct 200 (no redirect) ────────────────────────────────────────────
   if (httpCode != 200) {
     Serial.printf("[OTA] unexpected HTTP %d\n", httpCode);
-    client.stop(); return false;
+    client.stop();
+    return false;
+  }
+  if (!isChunked && contentLength != 0 && contentLength != assetSize) {
+    Serial.printf("[OTA] size mismatch: header=%u asset=%u\n",
+                  (unsigned)contentLength, (unsigned)assetSize);
+    client.stop();
+    return false;
   }
 
   bool ok = streamToFlash(client, assetSize, isChunked, progressCb);
   client.stop();
   return ok;
+}
+
+// ─── otaDownloadAndFlash ─────────────────────────────────────────────────────
+bool otaDownloadAndFlash(const String& browserDownloadUrl,
+                         size_t assetSize,
+                         void (*progressCb)(size_t, size_t)) {
+  constexpr int MAX_ATTEMPTS = 3;
+
+  for (int attempt = 1; attempt <= MAX_ATTEMPTS; ++attempt) {
+    Serial.printf("[OTA] download attempt %d/%d\n", attempt, MAX_ATTEMPTS);
+    if (otaDownloadAndFlashOnce(browserDownloadUrl, assetSize, progressCb)) {
+      return true;
+    }
+    if (attempt < MAX_ATTEMPTS) {
+      Serial.println("[OTA] retrying failed download");
+      delay(1500);
+    }
+  }
+
+  Serial.println("[OTA] all download attempts failed");
+  return false;
 }
