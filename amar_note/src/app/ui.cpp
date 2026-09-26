@@ -10,6 +10,7 @@
 #include "../../logo_bitmap.h"
 #include "../../sounds.h"
 #include "config_store.h"
+#include "phone_link.h"
 #include "SD_MMC.h"
 
 #define W   200
@@ -767,9 +768,9 @@ void showOtaProgress(int pct, const char* stage) {
 void showSettings(int cursor) {
   clearWhite();
   drawStr(16, 14, "settings", 1, BLACK);
-  hline(16, 32, W-32, BLACK);
+  hline(16, 28, W-32, BLACK);
 
-  const int y0 = 36, step = 28, boxH = 24;
+  const int y0 = 32, step = 24, boxH = 20;
 
   for (int row = 0; row < SETTINGS_COUNT; row++) {
     bool active = (row == cursor);
@@ -780,35 +781,90 @@ void showSettings(int cursor) {
 
     switch (row) {
       case 0:
-        drawStr(28, y + 7, "sounds", 1, col);
-        drawStr(W - 70, y + 7, amarSoundIsEnabled() ? "on" : "off", 1, col);
+        drawStr(28, y + 5, "sounds", 1, col);
+        drawStr(W - 70, y + 5, amarSoundIsEnabled() ? "on" : "off", 1, col);
         break;
       case 1:
-        drawStr(28, y + 7, "transfer", 1, col);
+        drawStr(28, y + 5, "transfer", 1, col);
         break;
       case 2:
-        drawStr(28, y + 7, "device", 1, col);
+        drawStr(28, y + 5, "device", 1, col);
         break;
       case 3:
-        drawStr(28, y + 7, "idle rec", 1, col);
-        drawStr(W - 70, y + 7, cfg::idleTouchRecord() ? "on" : "off", 1, col);
+        drawStr(28, y + 5, "phone", 1, col);
         break;
-      case 4: {
-        drawStr(28, y + 7, "min rec", 1, col);
+      case 4:
+        drawStr(28, y + 5, "idle rec", 1, col);
+        drawStr(W - 70, y + 5, cfg::idleTouchRecord() ? "on" : "off", 1, col);
+        break;
+      case 5: {
+        drawStr(28, y + 5, "min rec", 1, col);
         uint8_t mr = cfg::minRecSecs();
         char mrBuf[8];
         if (mr == 0) snprintf(mrBuf, sizeof(mrBuf), "off");
         else         snprintf(mrBuf, sizeof(mrBuf), "%ds", (int)mr);
-        drawStr(W - 70, y + 7, mrBuf, 1, col);
+        drawStr(W - 70, y + 5, mrBuf, 1, col);
         break;
       }
-      case 5:
-        drawStr(28, y + 7, "reset", 1, col);
+      case 6:
+        drawStr(28, y + 5, "reset", 1, col);
         break;
       default:
         break;
     }
   }
+  refresh();
+}
+
+// ─── Phone link sub-screen ──────────────────────────────────────────────────
+// Rows: 0 Pair/Unpair action, 1 pair status line (shows the passkey while
+// pairing).  The cursor only moves between the pair rows plus a Done row.
+void showPhoneMenu(int cursor) {
+  clearWhite();
+  drawStr(16, 14, "phone", 1, BLACK);
+  hline(16, 28, W-32, BLACK);
+
+  phonelink::LinkState ls = phonelink::getState();
+
+  // Row 0: Pair (or pairing status while active)
+  bool a0 = (cursor == 0);
+  int  y0 = 36;
+  if (a0) fillRoundRect(16, y0, 168, 30, 6, BLACK);
+  else    strokeRoundRect(16, y0, 168, 30, 6, 1, BLACK);
+  uint8_t c0 = a0 ? WHITE : BLACK;
+  drawStr(28, y0 + 10, ls.bonded ? "Re-pair" : "Pair", 1, c0);
+
+  // Status line
+  drawStr(18, 78, "status", 1, BLACK);
+  drawStrFit(18, 92, 164, phonelink::statusLine().c_str(), 1, BLACK);
+
+  // Pairing passkey (large) while pairing
+  if (ls.passkey) {
+    char pk[16]; snprintf(pk, sizeof(pk), "passkey %06u", (unsigned)ls.passkey);
+    drawStr(18, 112, "enter on phone", 1, BLACK);
+    drawStrFit(18, 126, 164, pk, 1, BLACK);
+  } else {
+    char b[40];
+    snprintf(b, sizeof(b), "%d pending", ls.pending);
+    drawStr(18, 112, b, 1, BLACK);
+  }
+
+  // Row 1: Unpair
+  bool a1 = (cursor == 1);
+  int y1 = 150;
+  if (a1) fillRoundRect(16, y1, 168, 28, 6, BLACK);
+  else    strokeRoundRect(16, y1, 168, 28, 6, 1, BLACK);
+  uint8_t c1 = a1 ? WHITE : BLACK;
+  drawStr(28, y1 + 9, "Unpair", 1, c1);
+
+  // Row 2: Done
+  bool a2 = (cursor == 2);
+  int y2 = 178;
+  if (a2) fillRoundRect(16, y2, 168, 20, 6, BLACK);
+  else    strokeRoundRect(16, y2, 168, 20, 6, 1, BLACK);
+  uint8_t c2 = a2 ? WHITE : BLACK;
+  drawStrC(W/2, y2 + 13, "Done", 1, c2);
+
   refresh();
 }
 

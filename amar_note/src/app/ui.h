@@ -57,6 +57,7 @@ void showTransferMode(const char* ip);
 void showOtaProgress(int pct, const char* stage);   // OTA flash progress screen
 void showOtaFailed(const char* msg);                // OTA failure — waits for button in caller
 void showSettings(int cursor);
+void showPhoneMenu(int cursor);
 void showDeviceInfo();
 void showResetMenu(int cursor);
 void showResetWifiConfirm();
