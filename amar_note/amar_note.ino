@@ -253,7 +253,11 @@ void startTransferMode() {
 // image calls esp_ota_mark_app_valid_cancel_rollback() itself (see
 // phonelink::loopSelfTest) only after display, SD and BLE are up and the loop
 // has run 30 s.  A crash or reset before that reverts to the previous slot.
-bool verifyRollbackLater() { return true; }
+//
+// MUST be extern "C": the weak default in cores/esp32/esp32-hal-misc.c is a C
+// symbol, so a C++-linkage definition here would not override it (the default
+// returns false, which makes Arduino mark the app valid on first boot).
+extern "C" bool verifyRollbackLater() { return true; }
 
 // ─── Setup ──────────────────────────────────────────────────────────────────────────────────────
 void setup() {

@@ -700,71 +700,111 @@ static void handleAckUri() {
 // Streamed into the inactive slot while hashed; the running slot is untouched
 // on any failure.  A successful upload reboots into the new (pending-verify)
 // slot after 1500 ms.
-static bool otaRefused() {
-  if (state == STATE_RECORDING)                              { sendErr(503, "recording");    return true; }
-  if (!isBatteryCharging() && readBatteryPercent() < 30)     { sendErr(409, "low_battery");  return true; }
-  return false;
+//
+// Core 3.2.0's WebServer consumes the whole POST body into one RAM buffer
+// before the route handler runs, so reading s_http.client() in the handler
+// finds nothing.  Use the raw-stream API: the 4th on() argument receives the
+// body in HTTP_RAW_BUFLEN chunks, which is exactly what streaming-to-Update
+// needs.  All validation happens on RAW_START; a refusal aborts the stream and
+// the route handler turns the recorded status into the spec response.
+
+static bool     s_otaActive = false;    // validation passed, stream in flight
+static String   s_otaWantHex;           // expected SHA-256, lowercase hex
+static size_t   s_otaTotal = 0;         // declared Content-Length
+static size_t   s_otaGot = 0;           // bytes streamed so far
+static int      s_otaErr = 0;           // 0 = ok; else HTTP status to return
+static const char* s_otaErrName = "bad_image";
+static mbedtls_sha256_context s_otaSha;
+
+static void otaReset() {
+  s_otaActive = false;
+  s_otaGot = 0;
+  s_otaTotal = 0;
+  s_otaErr = 0;
+  s_otaErrName = "bad_image";
+  s_otaWantHex = "";
 }
 
-static void handleOta() {
-  touchWifiActivity();
-  if (!httpAuthorized()) { sendErr(401, "unauthorized"); return; }
-  if (otaRefused()) return;
+// Raw-stream callback: START validates and opens the update; WRITE hashes and
+// writes; END verifies SHA and finalises; ABORTED rolls back the inactive slot.
+static void handleOtaRaw() {
+  HTTPRaw &raw = s_http.raw();
 
-  if (!s_http.hasHeader("Content-Length")) { sendErr(400, "bad_image"); return; }
-  size_t total = (size_t)s_http.header("Content-Length").toInt();
-  const esp_partition_t* target = esp_ota_get_next_update_partition(nullptr);
-  if (!target)                        { sendErr(400, "bad_image"); return; }
-  if (total == 0 || total > target->size) { sendErr(413, "too_large"); return; }
+  if (raw.status == RAW_START) {
+    touchWifiActivity();
+    s_otaActive = false;
+    s_otaErr = 0;
+    s_otaGot = 0;
 
-  // Expected SHA-256 of the body, lowercase hex.
-  String wantHex = s_http.hasHeader("X-Firmware-SHA256")
-                     ? s_http.header("X-Firmware-SHA256") : "";
-  wantHex.trim(); wantHex.toLowerCase();
-  if (wantHex.length() != 64) { sendErr(400, "sha_mismatch"); return; }
+    if (!httpAuthorized())          { s_otaErr = 401; s_otaErrName = "unauthorized"; return; }
+    if (state == STATE_RECORDING)   { s_otaErr = 503; s_otaErrName = "recording";     return; }
+    if (!isBatteryCharging() && readBatteryPercent() < 30) {
+      s_otaErr = 409; s_otaErrName = "low_battery"; return;
+    }
 
-  mbedtls_sha256_context sha;
-  mbedtls_sha256_init(&sha);
-  mbedtls_sha256_starts(&sha, 0);   // 0 = SHA-256 (not SHA-224)
+    size_t total = (size_t)s_http.clientContentLength();
+    const esp_partition_t* target = esp_ota_get_next_update_partition(nullptr);
+    if (!target || total == 0)      { s_otaErr = 400; s_otaErrName = "bad_image";  return; }
+    if (total > target->size)       { s_otaErr = 413; s_otaErrName = "too_large";  return; }
 
-  if (!Update.begin(total, U_FLASH)) {
-    mbedtls_sha256_free(&sha);
-    sendErr(400, "bad_image");
+    String wantHex = s_http.hasHeader("X-Firmware-SHA256")
+                       ? s_http.header("X-Firmware-SHA256") : "";
+    wantHex.trim(); wantHex.toLowerCase();
+    if (wantHex.length() != 64)     { s_otaErr = 400; s_otaErrName = "sha_mismatch"; return; }
+
+    if (!Update.begin(total, U_FLASH)) {
+      Serial.printf("[ota] begin failed err=%u\n", (unsigned)Update.getError());
+      s_otaErr = 400; s_otaErrName = "bad_image";
+      return;
+    }
+    // No Update.setMD5() here: passing nullptr dereferences it in strlen() and
+    // panics (Updater.cpp:488).  Leaving MD5 unset makes Update skip its own MD5
+    // check, which is what we want - the body is verified with SHA-256 below.
+
+    mbedtls_sha256_init(&s_otaSha);
+    mbedtls_sha256_starts(&s_otaSha, 0);   // 0 = SHA-256 (not SHA-224)
+    s_otaTotal   = total;
+    s_otaWantHex = wantHex;
+    s_otaActive  = true;
     return;
   }
-  Update.setMD5(nullptr);   // no MD5; SHA-256 is checked here
 
-  NetworkClient client = s_http.client();
-  client.setTimeout(10);
-  uint8_t buf[2048];
-  size_t got = 0;
-  bool ioErr = false;
-  uint32_t lastRx = millis();
-
-  while (got < total) {
-    size_t want = total - got; if (want > sizeof(buf)) want = sizeof(buf);
-    int n = client.read(buf, want);
-    if (n > 0) {
-      mbedtls_sha256_update(&sha, buf, (size_t)n);
-      if (Update.write(buf, (size_t)n) != (size_t)n) { ioErr = true; break; }
-      got += (size_t)n;
-      lastRx = millis();
-    } else if (n < 0) {
-      ioErr = true; break;
-    } else {
-      if (millis() - lastRx > 10000) { ioErr = true; break; }   // stalled client
-      delay(1);
-    }
+  // A refused START leaves the stream to be drained; drop the bytes.
+  if (!s_otaActive) {
+    if (raw.status == RAW_END || raw.status == RAW_ABORTED) s_otaActive = false;
+    return;
   }
 
-  uint8_t digest[32];
-  mbedtls_sha256_finish(&sha, digest);
-  mbedtls_sha256_free(&sha);
+  if (raw.status == RAW_WRITE) {
+    mbedtls_sha256_update(&s_otaSha, raw.buf, raw.currentSize);
+    if (Update.write(raw.buf, raw.currentSize) != raw.currentSize) {
+      s_otaErr = 400; s_otaErrName = "bad_image";
+      Update.abort();
+      s_otaActive = false;
+      Serial.printf("[ota] write failed err=%u\n", (unsigned)Update.getError());
+      return;
+    }
+    s_otaGot += raw.currentSize;
+    return;
+  }
 
-  if (ioErr || got != total) {
+  // RAW_END / RAW_ABORTED: finalise the hash so the context is always freed.
+  uint8_t digest[32];
+  mbedtls_sha256_finish(&s_otaSha, digest);
+  mbedtls_sha256_free(&s_otaSha);
+  s_otaActive = false;
+
+  if (raw.status == RAW_ABORTED) {
+    s_otaErr = 400; s_otaErrName = "bad_image";
     Update.abort();
-    Serial.printf("[ota] read failed got=%u want=%u\n", (unsigned)got, (unsigned)total);
-    sendErr(400, "bad_image");
+    Serial.printf("[ota] aborted got=%u want=%u\n", (unsigned)s_otaGot, (unsigned)s_otaTotal);
+    return;
+  }
+
+  if (s_otaGot != s_otaTotal) {
+    s_otaErr = 400; s_otaErrName = "bad_image";
+    Update.abort();
+    Serial.printf("[ota] short read got=%u want=%u\n", (unsigned)s_otaGot, (unsigned)s_otaTotal);
     return;
   }
 
@@ -775,27 +815,43 @@ static void handleOta() {
     gotHex[i * 2 + 1] = hex[digest[i] & 0xF];
   }
   gotHex[64] = 0;
-  if (wantHex != gotHex) {
+  if (s_otaWantHex != gotHex) {
+    s_otaErr = 400; s_otaErrName = "sha_mismatch";
     Update.abort();
     Serial.println("[ota] sha_mismatch");
-    sendErr(400, "sha_mismatch");
     return;
   }
 
+  // SHA matches; magic/chip checks already ran inside Update.
   if (!Update.end(true)) {
+    s_otaErr = 400; s_otaErrName = "bad_image";
     Update.abort();
     Serial.printf("[ota] end failed err=%u\n", (unsigned)Update.getError());
-    sendErr(400, "bad_image");
     return;
   }
-  if (!Update.isFinished()) { sendErr(400, "bad_image"); return; }
+  if (!Update.isFinished()) { s_otaErr = 400; s_otaErrName = "bad_image"; return; }
+  Serial.printf("[ota] image ok (%u bytes), rebooting\n", (unsigned)s_otaGot);
+}
 
-  Serial.printf("[ota] image ok (%u bytes), rebooting\n", (unsigned)got);
+// Route handler: runs after the raw body is streamed, so it only writes the
+// response for the outcome the raw callback recorded.
+static void handleOta() {
+  touchWifiActivity();
+  if (s_otaErr) {
+    int st = s_otaErr;
+    const char* err = s_otaErrName;
+    otaReset();
+    sendErr(st, err);
+    return;
+  }
+  if (!s_otaActive && s_otaTotal == 0) { sendErr(400, "bad_image"); return; }
+
   JsonDocument doc;
   doc["ok"] = true;
   doc["fw"] = FIRMWARE_VERSION;
   doc["reboot_in_ms"] = 1500;
   String out; serializeJson(doc, out);
+  otaReset();
   s_http.send(200, "application/json", out);
 
   delay(100);
@@ -811,7 +867,9 @@ static void httpSetupRoutes() {
 
   s_http.on("/api/v1/info",  HTTP_GET, handleInfo);
   s_http.on("/api/v1/notes", HTTP_GET, handleNotes);
-  s_http.on("/api/v1/ota",   HTTP_POST, handleOta);
+  // The 4th argument is the raw-stream callback: core 3.2.0 buffers a POST body
+  // in RAM before the route handler, so the image must be streamed here.
+  s_http.on("/api/v1/ota",   HTTP_POST, handleOta, handleOtaRaw);
   // Core 3.2.0's Uri::canHandle is exact string equality (no brace or regex
   // matcher), so /api/v1/notes/<uid>[/audio][/ack] can never match a
   // registered URI.  Route every such path from the not-found hook instead.
