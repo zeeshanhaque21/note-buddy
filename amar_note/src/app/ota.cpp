@@ -142,7 +142,7 @@ static bool streamToFlash(WiFiClientSecure& client, size_t totalBytes,
     return false;
   };
 
-  auto writeBytes = [&](const uint8_t* buf, size_t count, size_t& written) {
+  auto writeBytes = [&](uint8_t* buf, size_t count, size_t& written) {
     if (count == 0 || written + count > totalBytes) {
       Serial.printf("[OTA] invalid body length: %u + %u > %u\n",
                     (unsigned)written, (unsigned)count, (unsigned)totalBytes);
