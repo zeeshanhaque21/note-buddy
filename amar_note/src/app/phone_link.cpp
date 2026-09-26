@@ -81,6 +81,7 @@ static bool      s_wifiUp       = false;
 static bool      s_httpUp       = false;
 static uint32_t  s_lastReqMs    = 0;
 static bool      s_wifiConnecting = false;
+static bool      s_ntpPending     = false;   // SNTP started, waiting for the first reply
 static uint32_t  s_wifiConnectStart = 0;
 static String    s_ip;
 static WebServer s_http(80);
@@ -949,6 +950,13 @@ void begin() {
   // boot when no bond exists"), for the standard 3-minute window.
   if (!s_bonded) enterPairingMode();
   updateAdvertising();
+
+  // No valid RTC time (never set, or the battery ran flat): bring Wi-Fi up once
+  // so loop() can fetch NTP. It idles down after 90 s like any wifi_up.
+  if (!timeReady && cfg::hasWifi()) {
+    Serial.println("[time] fetching NTP");
+    wifiUp();
+  }
 }
 
 void loop() {
@@ -980,10 +988,26 @@ void loop() {
       s_mdnsStarted = true;
     }
     Serial.printf("[phone] wifi up ip=%s\n", s_ip.c_str());
+    if (!timeReady) {
+      // Non-blocking: lwIP SNTP runs in the background; completion is checked below.
+      configTime(0, 0, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
+      s_ntpPending = true;
+    }
     publishStatus();
     if (s_pendingWifiId) {
       sendResponse(s_pendingWifiId, true, nullptr, "ip", s_ip.c_str());
       s_pendingWifiId = 0;
+    }
+  }
+
+  if (s_ntpPending && time(nullptr) > 1700000000) {
+    s_ntpPending = false;
+    if (!timeReady) {
+      setenv("TZ", DEVICE_TZ_POSIX, 1);
+      tzset();
+      rtcSyncChipFromSystem();
+      timeReady = true;
+      Serial.printf("[time] NTP ok, RTC set to %s\n", rtcUtcIso().c_str());
     }
   }
 

@@ -307,6 +307,14 @@ void setup() {
   i2c_master_Init();
   delay(50);
 
+  // The PCF85063 keeps time on the LiPo; load it so note timestamps are right
+  // from the first recording. If it was never set, phonelink::begin() fetches NTP.
+#ifdef TEST_CLEAR_RTC
+  // Test build only: set the oscillator-stop flag so the chip reads as never set.
+  { uint8_t sec = 0x80; rtcWriteRegs(PCF85063_REG_SECONDS, &sec, 1); }
+#endif
+  if (!rtcSyncSystemFromChip()) Serial.println("[time] RTC not set");
+
   // Init touch after I2C bus is up
   touchInit();
 
