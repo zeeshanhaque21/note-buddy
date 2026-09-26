@@ -81,6 +81,7 @@ static uint32_t  s_wifiConnectStart = 0;
 static String    s_ip;
 static WebServer s_http(80);
 static bool      s_mdnsStarted  = false;
+static uint16_t  s_pendingWifiId = 0;   // Command id awaiting a wifi_up result
 
 static NimBLEServer*          s_server    = nullptr;
 static NimBLECharacteristic*  s_statusChr = nullptr;
@@ -427,35 +428,16 @@ static void handleCommand(const String& body) {
     const char* pass = doc["pass"] | "";
     if (!strlen(ssid)) { sendResponse(id, false, "wifi_failed"); return; }
     cfg::setWifi(ssid, pass);
-    wifiUp();                              // begins connecting
-    uint32_t t0 = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - t0 < PL_WIFI_CONNECT_MS) {
-      delay(200);
-      if (s_wifiConnectStart && millis() - s_wifiConnectStart > PL_WIFI_CONNECT_MS) break;
-    }
-    if (WiFi.status() == WL_CONNECTED) {
-      s_ip = WiFi.localIP().toString();
-      s_wifiUp = true; s_wifiConnecting = false; s_lastReqMs = millis();
-      sendResponse(id, true, nullptr, "ip", s_ip.c_str());
-      publishStatus();
-    } else {
-      s_wifiConnecting = false;
-      sendResponse(id, false, "wifi_failed");
-    }
+    // Deferred: connect completes in loop().  Blocking here would stall the
+    // NimBLE host task and the controller drops the link mid-command.
+    wifiUp();
+    if (s_wifiUp) sendResponse(id, true, nullptr, "ip", s_ip.c_str());
+    else          s_pendingWifiId = (uint16_t)id;
 
   } else if (!strcmp(op, "wifi_up")) {
     wifiUp();
-    uint32_t t0 = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - t0 < PL_WIFI_CONNECT_MS) delay(200);
-    if (WiFi.status() == WL_CONNECTED) {
-      s_ip = WiFi.localIP().toString();
-      s_wifiUp = true; s_lastReqMs = millis();
-      sendResponse(id, true, nullptr, "ip", s_ip.c_str());
-      publishStatus();
-    } else {
-      s_wifiConnecting = false;
-      sendResponse(id, false, "wifi_failed");
-    }
+    if (s_wifiUp) sendResponse(id, true, nullptr, "ip", s_ip.c_str());
+    else          s_pendingWifiId = (uint16_t)id;
 
   } else if (!strcmp(op, "rotate_token")) {
     phonelink::rotateToken();
@@ -765,12 +747,28 @@ void loop() {
     }
     Serial.printf("[phone] wifi up ip=%s\n", s_ip.c_str());
     publishStatus();
+    if (s_pendingWifiId) {
+      sendResponse(s_pendingWifiId, true, nullptr, "ip", s_ip.c_str());
+      s_pendingWifiId = 0;
+    }
+  }
+
+  // Deferred "wifi"/"wifi_up" command timeout.
+  if (s_pendingWifiId && s_wifiConnectStart &&
+      now - s_wifiConnectStart >= PL_WIFI_CONNECT_MS) {
+    s_wifiConnecting = false;
+    sendResponse(s_pendingWifiId, false, "wifi_failed");
+    s_pendingWifiId = 0;
+    publishStatus();
   }
 
   // Serve HTTP while up.
   if (s_httpUp) s_http.handleClient();
 
-  // Wi-Fi idle shutdown (but never while recording).
+  // Wi-Fi idle shutdown (but never while recording).  Re-read millis(): a
+  // handler just served may have updated s_lastReqMs past `now`, and the
+  // unsigned subtraction would underflow into a spurious immediate shutdown.
+  now = millis();
   if (s_wifiUp && state != STATE_RECORDING && now - s_lastReqMs >= PL_WIFI_IDLE_MS) {
     wifiDown();
   }
