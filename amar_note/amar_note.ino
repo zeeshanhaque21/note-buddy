@@ -247,6 +247,14 @@ void startTransferMode() {
   showTransferMode(transferUrl.c_str());
 }
 
+// ─── OTA rollback ────────────────────────────────────────────────────────────────────────────────
+// The OTA'd image must prove itself before the bootloader stops treating it as
+// pending.  Returning true keeps Arduino from auto-validating on boot; the
+// image calls esp_ota_mark_app_valid_cancel_rollback() itself (see
+// phonelink::loopSelfTest) only after display, SD and BLE are up and the loop
+// has run 30 s.  A crash or reset before that reverts to the previous slot.
+bool verifyRollbackLater() { return true; }
+
 // ─── Setup ──────────────────────────────────────────────────────────────────────────────────────
 void setup() {
   keepBatteryPowerOn();
@@ -322,6 +330,16 @@ void setup() {
   } else {
     showIdle();
   }
+
+#if defined(PHONE_LINK_INSECURE_TEST) && defined(OTA_TEST_BAD_IMAGE)
+  // Test build only: emulate a bad OTA image.  Display, SD and BLE are up, but
+  // abort before the 30 s self-test can pass, so the pending-verify bootloader
+  // must roll back to the previous slot.
+  Serial.println("[ota-test] bad image: aborting in 5 s to force rollback");
+  delay(5000);
+  Serial.println("[ota-test] aborting now");
+  abort();
+#endif
 }
 
 // ─── Serial provisioning ────────────────────────────────────────────────────────────────────────────────
@@ -856,6 +874,7 @@ void loop() {
   handleSerialConfig();
   serviceDisplay();
   phonelink::loop();
+  phonelink::loopSelfTest();   // OTA rollback: mark valid after the boot self-test
 
   // STATE_TAMAGOTCHI is dispatched first so petLoop() gets its own
   // pollButton() calls before the shared ones below consume the events.

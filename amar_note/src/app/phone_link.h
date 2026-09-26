@@ -68,4 +68,13 @@ String rotateToken();
 // The current HTTP bearer token (never empty after begin()).
 String token();
 
+// ── OTA rollback ────────────────────────────────────────────────────────────
+// Records that the boot self-test has passed (display, SD, BLE, 30 s alive).
+// Call from the main loop once all three are up and the loop has run 30 s.
+// Marks the running slot valid via esp_ota_mark_app_valid_cancel_rollback().
+void loopSelfTest();
+
+// True once the running image has been marked valid this boot.
+bool selfTestPassed();
+
 }  // namespace phonelink

@@ -19,10 +19,11 @@ void resetActivity() {
 
 void enterUltraSleep() {
 #ifdef PHONE_LINK_INSECURE_TEST
-  // Test build only: never deep-sleep while USB power (charging) is present.
-  // The link tests need the board alive for BLE + HTTP; the spec already
-  // advertises while on USB power, so this matches production behaviour.
-  if (isBatteryCharging()) {
+  // Test build only: never deep-sleep while USB power is present.  The link
+  // tests need the board alive for BLE + HTTP.  isBatteryCharging() alone is
+  // not enough: a full pack settles below its 4.30 V threshold while still on
+  // USB, so check the USB-CDC plug state too.
+  if (isBatteryCharging() || Serial.isPlugged()) {
     Serial.println("[sleep] test build: USB power present, sleep suppressed");
     resetActivity();
     return;
@@ -108,6 +109,12 @@ void checkBatteryWarning() {
 // Guards: active transfer server or active recording suppress sleep.
 //
 void checkAutoSleep() {
+#ifdef PHONE_LINK_INSECURE_TEST
+  // Test build only: never auto-sleep.  Deep sleep cuts USB-Serial/JTAG, which
+  // kills the link tests.  The battery-voltage charging heuristic is unreliable
+  // once a full pack settles below 4.30 V, so do not gate on it here.
+  return;
+#endif
   if (transferServerActive) return;
   if (state == STATE_RECORDING) return;
   if (millis() - lastActivityMs >= ULTRA_SLEEP_MS) {

@@ -26,6 +26,10 @@
 #include <Preferences.h>
 #include <ArduinoJson.h>
 #include <SD_MMC.h>
+#include <esp_mac.h>
+#include <Update.h>
+#include <esp_ota_ops.h>
+#include <mbedtls/sha256.h>
 
 #include "NimBLEDevice.h"
 
@@ -89,6 +93,12 @@ static NimBLECharacteristic*  s_respChr   = nullptr;
 
 // Fired when a bond is added/removed so the cached flag and Status stay fresh.
 static bool s_needBondRefresh = false;
+
+// OTA rollback: the running image marks itself valid only after the boot
+// self-test passes.  verifyRollbackLater() (defined in the .ino) returns true
+// so Arduino does not auto-validate a freshly OTA'd image.
+static bool     s_selfTestPassed = false;
+static uint32_t s_bootMs         = 0;   // millis() at first loop tick
 
 // ─── Forward decls ──────────────────────────────────────────────────────────
 static void   bleStart();
@@ -181,6 +191,23 @@ static String infoJson() {
   doc["name"] = s_name;
   doc["fw"]   = FIRMWARE_VERSION;
   doc["mac"]  = s_macStr;
+
+  // OTA slot state: which app partition the running image is on, and whether
+  // a freshly OTA'd image is still pending the boot self-test.
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  esp_ota_img_states_t st = ESP_OTA_IMG_UNDEFINED;
+  bool pendingVerify = false;
+  const char* slot = "app0";
+  if (running) {
+    slot = (running->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_1) ? "app1" : "app0";
+    if (esp_ota_get_state_partition(running, &st) == ESP_OK) {
+      pendingVerify = (st == ESP_OTA_IMG_PENDING_VERIFY);
+    }
+  }
+  JsonObject ota = doc["ota"].to<JsonObject>();
+  ota["slot"]           = slot;
+  ota["pending_verify"] = pendingVerify;
+
   String out;
   serializeJson(doc, out);
   return out;
@@ -596,10 +623,12 @@ static void handleAudio(const String& uid) {
     char cr[64];
     snprintf(cr, sizeof(cr), "bytes %u-%u/%u",
              (unsigned)start, (unsigned)(total - 1), (unsigned)total);
+    s_http.sendHeader("Accept-Ranges", "bytes");
     s_http.sendHeader("Content-Range", cr);
     s_http.setContentLength(total - start);
     s_http.send(206, "audio/wav", "");
   } else {
+    s_http.sendHeader("Accept-Ranges", "bytes");
     s_http.setContentLength(total);
     s_http.send(200, "audio/wav", "");
   }
@@ -666,9 +695,123 @@ static void handleAckUri() {
   handleAck(uid);
 }
 
+// ── OTA upload ──────────────────────────────────────────────────────────────
+// POST /api/v1/ota : raw app image, exact Content-Length, X-Firmware-SHA256.
+// Streamed into the inactive slot while hashed; the running slot is untouched
+// on any failure.  A successful upload reboots into the new (pending-verify)
+// slot after 1500 ms.
+static bool otaRefused() {
+  if (state == STATE_RECORDING)                              { sendErr(503, "recording");    return true; }
+  if (!isBatteryCharging() && readBatteryPercent() < 30)     { sendErr(409, "low_battery");  return true; }
+  return false;
+}
+
+static void handleOta() {
+  touchWifiActivity();
+  if (!httpAuthorized()) { sendErr(401, "unauthorized"); return; }
+  if (otaRefused()) return;
+
+  if (!s_http.hasHeader("Content-Length")) { sendErr(400, "bad_image"); return; }
+  size_t total = (size_t)s_http.header("Content-Length").toInt();
+  const esp_partition_t* target = esp_ota_get_next_update_partition(nullptr);
+  if (!target)                        { sendErr(400, "bad_image"); return; }
+  if (total == 0 || total > target->size) { sendErr(413, "too_large"); return; }
+
+  // Expected SHA-256 of the body, lowercase hex.
+  String wantHex = s_http.hasHeader("X-Firmware-SHA256")
+                     ? s_http.header("X-Firmware-SHA256") : "";
+  wantHex.trim(); wantHex.toLowerCase();
+  if (wantHex.length() != 64) { sendErr(400, "sha_mismatch"); return; }
+
+  mbedtls_sha256_context sha;
+  mbedtls_sha256_init(&sha);
+  mbedtls_sha256_starts(&sha, 0);   // 0 = SHA-256 (not SHA-224)
+
+  if (!Update.begin(total, U_FLASH)) {
+    mbedtls_sha256_free(&sha);
+    sendErr(400, "bad_image");
+    return;
+  }
+  Update.setMD5(nullptr);   // no MD5; SHA-256 is checked here
+
+  NetworkClient client = s_http.client();
+  client.setTimeout(10);
+  uint8_t buf[2048];
+  size_t got = 0;
+  bool ioErr = false;
+  uint32_t lastRx = millis();
+
+  while (got < total) {
+    size_t want = total - got; if (want > sizeof(buf)) want = sizeof(buf);
+    int n = client.read(buf, want);
+    if (n > 0) {
+      mbedtls_sha256_update(&sha, buf, (size_t)n);
+      if (Update.write(buf, (size_t)n) != (size_t)n) { ioErr = true; break; }
+      got += (size_t)n;
+      lastRx = millis();
+    } else if (n < 0) {
+      ioErr = true; break;
+    } else {
+      if (millis() - lastRx > 10000) { ioErr = true; break; }   // stalled client
+      delay(1);
+    }
+  }
+
+  uint8_t digest[32];
+  mbedtls_sha256_finish(&sha, digest);
+  mbedtls_sha256_free(&sha);
+
+  if (ioErr || got != total) {
+    Update.abort();
+    Serial.printf("[ota] read failed got=%u want=%u\n", (unsigned)got, (unsigned)total);
+    sendErr(400, "bad_image");
+    return;
+  }
+
+  char gotHex[65];
+  static const char* hex = "0123456789abcdef";
+  for (int i = 0; i < 32; i++) {
+    gotHex[i * 2]     = hex[(digest[i] >> 4) & 0xF];
+    gotHex[i * 2 + 1] = hex[digest[i] & 0xF];
+  }
+  gotHex[64] = 0;
+  if (wantHex != gotHex) {
+    Update.abort();
+    Serial.println("[ota] sha_mismatch");
+    sendErr(400, "sha_mismatch");
+    return;
+  }
+
+  if (!Update.end(true)) {
+    Update.abort();
+    Serial.printf("[ota] end failed err=%u\n", (unsigned)Update.getError());
+    sendErr(400, "bad_image");
+    return;
+  }
+  if (!Update.isFinished()) { sendErr(400, "bad_image"); return; }
+
+  Serial.printf("[ota] image ok (%u bytes), rebooting\n", (unsigned)got);
+  JsonDocument doc;
+  doc["ok"] = true;
+  doc["fw"] = FIRMWARE_VERSION;
+  doc["reboot_in_ms"] = 1500;
+  String out; serializeJson(doc, out);
+  s_http.send(200, "application/json", out);
+
+  delay(100);
+  ESP.restart();
+}
+
 static void httpSetupRoutes() {
+  // Core 3.2.0 WebServer collects only Authorization and ETag by default, so
+  // Range must be registered explicitly or hasHeader("Range") is always false.
+  // X-Firmware-SHA256 is the same story for the OTA endpoint.
+  static const char* kHeaders[] = {"Range", "X-Firmware-SHA256"};
+  s_http.collectHeaders(kHeaders, 2);
+
   s_http.on("/api/v1/info",  HTTP_GET, handleInfo);
   s_http.on("/api/v1/notes", HTTP_GET, handleNotes);
+  s_http.on("/api/v1/ota",   HTTP_POST, handleOta);
   // Core 3.2.0's Uri::canHandle is exact string equality (no brace or regex
   // matcher), so /api/v1/notes/<uid>[/audio][/ack] can never match a
   // registered URI.  Route every such path from the not-found hook instead.
@@ -719,8 +862,11 @@ void begin() {
   // NimBLE bond info is authoritative, but only after the stack is up.  If the
   // cached flag says bonded we trust it here; otherwise we verify on BLE start.
 
+  // Wi-Fi STA MAC from eFuse, stable and independent of Wi-Fi init state.
+  // WiFi.macAddress() before WiFi.mode() returns the base eFuse MAC, which is
+  // the BT MAC, not the Wi-Fi MAC the phone keys on (spec requires the Wi-Fi MAC).
   uint8_t mac[6];
-  WiFi.macAddress(mac);
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);
   char macStr[18];
   snprintf(macStr, sizeof(macStr), "%02x:%02x:%02x:%02x:%02x:%02x",
            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
@@ -874,5 +1020,27 @@ String rotateToken() {
 }
 
 String token() { return s_token; }
+
+// ── OTA rollback self-test ──────────────────────────────────────────────────
+// The image boots in pending-verify state.  Mark it valid only once display,
+// SD and BLE are all up and the main loop has run for 30 s.  A crash or reset
+// before this leaves the pending flag set, so the bootloader reverts.
+bool selfTestPassed() { return s_selfTestPassed; }
+
+void loopSelfTest() {
+  if (s_selfTestPassed) return;
+  if (s_bootMs == 0) s_bootMs = millis();
+
+  bool displayOk = (display != nullptr);
+  bool sdOk      = SD_MMC.totalBytes() > 0;
+  bool bleOk     = s_bleUp;   // BLE started (pairing/advertising or connected)
+  bool alive30s  = (millis() - s_bootMs) >= 30000UL;
+
+  if (displayOk && sdOk && bleOk && alive30s) {
+    esp_err_t e = esp_ota_mark_app_valid_cancel_rollback();
+    s_selfTestPassed = true;
+    Serial.printf("[ota] self-test passed, app marked valid (err=%d)\n", (int)e);
+  }
+}
 
 }  // namespace phonelink
