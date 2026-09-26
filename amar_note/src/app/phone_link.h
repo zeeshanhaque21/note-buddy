@@ -55,6 +55,10 @@ String statusLine();
 // flag set, and notifies Status.
 void notifyNoteSaved();
 
+// True while a paired phone has not yet fetched a fresh note and the 5-minute
+// post-save advertising window is still open; deep sleep waits until then.
+bool holdAwake();
+
 // Returns true (and refuses the transfer) while a recording is in progress.
 bool recordingActive();
 

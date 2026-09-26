@@ -6,6 +6,7 @@
 #include "ui.h"
 #include "battery.h"
 #include "network.h"
+#include "phone_link.h"
 #include "../../sounds.h"
 #include "WiFi.h"
 
@@ -23,8 +24,12 @@ void enterUltraSleep() {
   // serial and BLE while still apparently "plugged in".  isBatteryCharging()
   // alone is unreliable: a full pack settles below its charge threshold while
   // still on USB, so also check the USB-CDC plug state.
-  if (isBatteryCharging() || Serial.isPlugged()) {
-    Serial.println("[sleep] USB power present, sleep suppressed");
+  // Same for a fresh note the paired phone has not fetched yet: deep sleep would
+  // end the 5-minute advertising window promised by the phone link protocol.
+  bool usb = isBatteryCharging() || Serial.isPlugged();
+  if (usb || phonelink::holdAwake()) {
+    Serial.println(usb ? "[sleep] USB power present, sleep suppressed"
+                       : "[sleep] waiting for the phone to fetch a new note");
     resetActivity();
     // Stand in for the wake-to-idle a real sleep would give. Staying on, say,
     // the tag screen let every later REC press save the same note again.

@@ -602,6 +602,7 @@ static bool handleTouch() {
           soundSelect();
           tagCursor = i;
           saveTag(lastRecNum, tags[constrain(tagCursor, 0, tagCount - 1)]);
+          phonelink::notifyNoteSaved();
           enterUltraSleep();
           return true;
         }
@@ -931,6 +932,8 @@ void loop() {
     }
     if (recEv == EV_SINGLE) {
       saveTag(lastRecNum, tags[constrain(tagCursor, 0, tagCount - 1)]);
+      // The note only counts as pending once tagged: announce it again.
+      phonelink::notifyNoteSaved();
       enterUltraSleep();
     }
     if (recEv == EV_LONG) enterUltraSleep();

@@ -1090,6 +1090,10 @@ void notifyNoteSaved() {
   publishStatus();
 }
 
+bool holdAwake() {
+  return s_bonded && s_advUntil && millis() < s_advUntil && pendingCount() > 0;
+}
+
 bool recordingActive() { return state == STATE_RECORDING; }
 
 void unpair() {
