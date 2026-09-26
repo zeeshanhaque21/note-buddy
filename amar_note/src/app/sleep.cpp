@@ -18,6 +18,16 @@ void resetActivity() {
 }
 
 void enterUltraSleep() {
+#ifdef PHONE_LINK_INSECURE_TEST
+  // Test build only: never deep-sleep while USB power (charging) is present.
+  // The link tests need the board alive for BLE + HTTP; the spec already
+  // advertises while on USB power, so this matches production behaviour.
+  if (isBatteryCharging()) {
+    Serial.println("[sleep] test build: USB power present, sleep suppressed");
+    resetActivity();
+    return;
+  }
+#endif
   // Re-initialise the panel in full-waveform mode before drawing the splash.
   // If we were in partial-refresh mode (any screen other than idle), the
   // full-waveform LUT is not active and forceFullRefresh() inside
