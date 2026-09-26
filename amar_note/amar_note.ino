@@ -384,10 +384,13 @@ void handleSerialConfig() {
 #ifdef PHONE_LINK_INSECURE_TEST
     } else if (line == "testnote") {
       synthTestNote();
+    } else if (line == "PAIR") {
+      uint32_t pk = phonelink::enterPairingMode();
+      Serial.printf("[phone] pairing mode passkey=%06u\n", (unsigned)pk);
 #endif
     } else {
 #ifdef PHONE_LINK_INSECURE_TEST
-      Serial.println("[cfg] cmds: SSID= PASS= KEY= GHREPO= GHBRANCH= GHDIR= GHTOKEN= GHON GHOFF SHOW RESET testnote");
+      Serial.println("[cfg] cmds: SSID= PASS= KEY= GHREPO= GHBRANCH= GHDIR= GHTOKEN= GHON GHOFF SHOW RESET testnote PAIR");
 #else
       Serial.println("[cfg] cmds: SSID= PASS= KEY= GHREPO= GHBRANCH= GHDIR= GHTOKEN= GHON GHOFF SHOW RESET");
 #endif
