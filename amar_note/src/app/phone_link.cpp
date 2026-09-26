@@ -1077,7 +1077,11 @@ LinkState getState() {
 }
 
 String statusLine() {
-  if (s_pairing)   return String("Pair ") + String(s_passkey);
+  if (s_pairing) {
+    // Zero-pad like the passkey line; "Pair 12345" for 012345 invites typing the wrong code.
+    char pk[8]; snprintf(pk, sizeof(pk), "%06u", (unsigned)s_passkey);
+    return String("Pair ") + pk;
+  }
   if (s_connected) return s_wifiUp ? ("Linked " + s_ip) : "Linked";
   if (s_bonded)    return "Paired";
   return "Not paired";
