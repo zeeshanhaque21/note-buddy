@@ -669,11 +669,31 @@ static void handleAckUri() {
 static void httpSetupRoutes() {
   s_http.on("/api/v1/info",  HTTP_GET, handleInfo);
   s_http.on("/api/v1/notes", HTTP_GET, handleNotes);
-  s_http.on("/api/v1/notes", HTTP_POST, handleAckUri);     // /notes/<uid>/ack
-  s_http.on("/api/v1/notes", HTTP_DELETE, handleNoteUri);  // /notes/<uid>
-  s_http.on("/api/v1/notes", HTTP_GET, handleNoteUri);     // /notes/<uid>/audio
+  // Core 3.2.0's Uri::canHandle is exact string equality (no brace or regex
+  // matcher), so /api/v1/notes/<uid>[/audio][/ack] can never match a
+  // registered URI.  Route every such path from the not-found hook instead.
   s_http.onNotFound([]() {
     touchWifiActivity();
+    String uri = s_http.uri();
+
+    if (uri.startsWith("/api/v1/notes/")) {
+      if (!httpAuthorized()) { sendErr(401, "unauthorized"); return; }
+      if (s_http.method() == HTTP_POST)   { handleAckUri();    return; }
+      if (s_http.method() == HTTP_DELETE) { handleNoteUri();   return; }
+      if (s_http.method() == HTTP_GET) {
+        // GET /notes/<uid>/audio only; a bare uid GET is not a route.
+        String uid, tail;
+        if (parseUidPath(uri, uid, tail) && tail == "audio") {
+          handleAudio(uid);
+        } else {
+          sendErr(404, "not_found");
+        }
+        return;
+      }
+      sendErr(404, "not_found");
+      return;
+    }
+
     if (!httpAuthorized()) { sendErr(401, "unauthorized"); return; }
     sendErr(404, "not_found");
   });
