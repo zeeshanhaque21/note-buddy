@@ -274,6 +274,10 @@ class PlCharCallbacks : public NimBLECharacteristicCallbacks {
 static PlServerCallbacks s_serverCb;
 static PlCharCallbacks   s_charCb;
 
+// "USB power present" per the protocol: charging by voltage, or a USB host.
+// Voltage alone misses a full pack on USB, which then never advertises.
+static bool usbPowered() { return isBatteryCharging() || Serial.isPlugged(); }
+
 // ── Advertising payload per spec ────────────────────────────────────────────
 static uint8_t advFlags() {
   uint8_t f = 0;
@@ -366,7 +370,7 @@ static void bleStop() {
 }
 
 static void updateAdvertising() {
-  bool needAdv = s_pairing || s_connected || millis() < s_advUntil || isBatteryCharging();
+  bool needAdv = s_pairing || s_connected || millis() < s_advUntil || usbPowered();
   if (needAdv) bleStart();
   if (!s_bleUp) return;
 
@@ -1001,7 +1005,7 @@ void loop() {
   static uint32_t lastAdvCheck = 0;
   if (now - lastAdvCheck > 3000) {
     lastAdvCheck = now;
-    bool usb = isBatteryCharging();
+    bool usb = usbPowered();
     if (usb && !s_advertising) updateAdvertising();
     else if (!usb && !s_pairing && !s_connected && s_advUntil == 0 && s_advertising) {
       updateAdvertising();   // handles stop()
