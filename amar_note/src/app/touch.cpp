@@ -17,6 +17,9 @@
 
 static i2c_master_dev_handle_t ft_dev = NULL;
 static uint32_t lastTouchMs = 0;
+// Set false when no FT6336 answers at 0x38 at boot.  This unit has no touch
+// panel; probing it every loop() tick flooded serial with I2C NACK errors.
+static bool     touchPresent = false;
 
 // ── Reset the FT6336 via its RST line ──────────────────────────────────
 static void ft_reset(void) {
@@ -58,12 +61,23 @@ void touchInit(void) {
     // was added (i2c_master_bus_add_device via the bus stored in i2c_bsp).
     i2c_touch_register_device(&dev_cfg, &ft_dev);
 
+    // Probe once.  The non-touch board has nothing at 0x38; a failed read
+    // here means we must never poll again, or every loop() tick spews
+    // "i2c.master: ... NACK detected".
+    uint8_t count = 0;
+    if (ft_read(FT_REG_TOUCH_COUNT, &count, 1) != ESP_OK) {
+        touchPresent = false;
+        Serial.println("[touch] no FT6336 at 0x38; touch disabled");
+        return;
+    }
+
+    touchPresent = true;
     Serial.println("[touch] FT6336 init OK");
 }
 
 // touchPoll — named to avoid collision with Arduino touchRead(pin) GPIO API.
 bool touchPoll(uint16_t *sx, uint16_t *sy) {
-    if (ft_dev == NULL) return false;
+    if (!touchPresent || ft_dev == NULL) return false;
 
     uint8_t count = 0;
     if (ft_read(FT_REG_TOUCH_COUNT, &count, 1) != ESP_OK) return false;
