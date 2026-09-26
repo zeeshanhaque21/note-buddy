@@ -133,6 +133,10 @@ static String randomHex(size_t bytes) {
   return out;
 }
 
+// "USB power present" per the protocol: charging by voltage, or a USB host.
+// Voltage alone misses a full pack on USB, which then never advertises.
+static bool usbPowered() { return isBatteryCharging() || Serial.isPlugged(); }
+
 static int pendingCount() {
   int n = 0;
   for (int i = 0; i < (int)noteIndex.size(); i++)
@@ -173,7 +177,7 @@ static const char* wifiStateStr() {
 static String statusJson() {
   JsonDocument doc;
   doc["bat"]     = readBatteryPercent();
-  doc["chg"]     = isBatteryCharging();
+  doc["chg"]     = usbPowered();
   doc["rec"]     = (state == STATE_RECORDING);
   doc["pending"] = pendingCount();
   doc["wifi"]    = wifiStateStr();
@@ -191,6 +195,12 @@ static String infoJson() {
   doc["name"] = s_name;
   doc["fw"]   = FIRMWARE_VERSION;
   doc["mac"]  = s_macStr;
+  doc["bat"]         = readBatteryPercent();
+  doc["chg"]         = usbPowered();
+  doc["sd_used_mb"]  = (uint32_t)(SD_MMC.usedBytes() / (1024ULL * 1024ULL));
+  doc["sd_total_mb"] = (uint32_t)(SD_MMC.totalBytes() / (1024ULL * 1024ULL));
+  doc["notes"]       = (int)noteIndex.size();
+  doc["pending"]     = pendingCount();
 
   // OTA slot state: which app partition the running image is on, and whether
   // a freshly OTA'd image is still pending the boot self-test.
@@ -273,10 +283,6 @@ class PlCharCallbacks : public NimBLECharacteristicCallbacks {
 
 static PlServerCallbacks s_serverCb;
 static PlCharCallbacks   s_charCb;
-
-// "USB power present" per the protocol: charging by voltage, or a USB host.
-// Voltage alone misses a full pack on USB, which then never advertises.
-static bool usbPowered() { return isBatteryCharging() || Serial.isPlugged(); }
 
 // ── Advertising payload per spec ────────────────────────────────────────────
 static uint8_t advFlags() {

@@ -21,6 +21,10 @@ void loadIndex() {
     if (c1<0||c2<0) continue;
     NoteEntry e;
     e.num = ln.substring(0,c1).toInt();
+    // Older builds could write a note twice (tag re-saved while awake on USB).
+    bool dup = false;
+    for (int i=0; i<(int)noteIndex.size(); i++) if (noteIndex[i].num==e.num) { dup = true; break; }
+    if (dup) continue;
     strncpy(e.tag, ln.substring(c1+1,c2).c_str(), 31);
     e.tag[31]='\0';
     e.hasText = (ln.substring(c2+1).toInt()==1);
@@ -42,6 +46,16 @@ void saveIndex() {
 }
 
 void addToIndex(int num, const char* tag, bool hasText) {
+  // Idempotent: re-saving a note's tag updates its entry instead of adding one.
+  for (int i=0; i<(int)noteIndex.size(); i++) {
+    if (noteIndex[i].num==num) {
+      strncpy(noteIndex[i].tag, tag, 31);
+      noteIndex[i].tag[31]='\0';
+      noteIndex[i].hasText = noteIndex[i].hasText || hasText;
+      saveIndex();
+      return;
+    }
+  }
   NoteEntry e;
   e.num = num;
   strncpy(e.tag, tag, 31);

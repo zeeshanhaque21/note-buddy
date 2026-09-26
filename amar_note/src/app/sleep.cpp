@@ -26,6 +26,12 @@ void enterUltraSleep() {
   if (isBatteryCharging() || Serial.isPlugged()) {
     Serial.println("[sleep] USB power present, sleep suppressed");
     resetActivity();
+    // Stand in for the wake-to-idle a real sleep would give. Staying on, say,
+    // the tag screen let every later REC press save the same note again.
+    if (state != STATE_IDLE) {
+      state = STATE_IDLE;
+      showIdle();
+    }
     return;
   }
   // Re-initialise the panel in full-waveform mode before drawing the splash.
