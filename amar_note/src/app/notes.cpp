@@ -276,9 +276,13 @@ String readNoteMetaValue(int num, const char* key) {
 
 // Single writer for the whole .meta file. ESP32 FILE_WRITE truncates, so every
 // caller reads the fields it isn't changing and passes them straight back.
+// `transferred` and `phone_title` back the phone-link ack (spec v1): the phone
+// marks a note transferred and may replace the date label with a title.
 static void writeMetaAll(int num, const String& created, const String& tag,
                          const String& synced, const String& obsidian,
-                         const String& title, const String& uid) {
+                         const String& title, const String& uid,
+                         const String& transferred = "",
+                         const String& phoneTitle  = "") {
   File f = SD_MMC.open(noteMetaPath(num).c_str(), FILE_WRITE);
   if (!f) return;
   f.print("created_utc="); f.println(created);
@@ -287,8 +291,31 @@ static void writeMetaAll(int num, const String& created, const String& tag,
   f.print("obsidian=");    f.println(obsidian == "1" ? "1" : "0");
   f.print("title=");       f.println(title);
   f.print("uid=");         f.println(uid);
+  f.print("transferred="); f.println(transferred == "1" ? "1" : "0");
+  f.print("phone_title="); f.println(phoneTitle);
   f.close();
 }
+
+// ── Phone-link ack state (persisted in .meta) ───────────────────────────────
+bool noteTransferred(int num) {
+  return readNoteMetaValue(num, "transferred") == "1";
+}
+
+void markNoteTransferred(int num, const char* title) {
+  String created   = readNoteMetaValue(num, "created_utc");
+  String tag       = readNoteMetaValue(num, "tag");
+  String synced    = readNoteMetaValue(num, "synced");
+  String obs       = readNoteMetaValue(num, "obsidian");
+  String metaTitle = readNoteMetaValue(num, "title");
+  String uid       = readNoteMetaValue(num, "uid");
+  String phoneTitle = title ? String(title) : readNoteMetaValue(num, "phone_title");
+  phoneTitle.replace("\r", " ");
+  phoneTitle.replace("\n", " ");
+  if (phoneTitle.length() > 40) phoneTitle = phoneTitle.substring(0, 40);
+  writeMetaAll(num, created, tag, synced, obs, metaTitle, uid, "1", phoneTitle);
+}
+
+String notePhoneTitle(int num) { return readNoteMetaValue(num, "phone_title"); }
 
 void writeNoteMeta(int num, const char* tag) {
   String created = readNoteMetaValue(num, "created_utc");
@@ -299,7 +326,9 @@ void writeNoteMeta(int num, const char* tag) {
   bool hasText = false;
   for (int i = 0; i < (int)noteIndex.size(); i++)
     if (noteIndex[i].num == num) { hasText = noteIndex[i].hasText; break; }
-  writeMetaAll(num, created, tag ? tag : "", hasText ? "1" : "0", obs, title, uid);
+  writeMetaAll(num, created, tag ? tag : "", hasText ? "1" : "0", obs, title, uid,
+               readNoteMetaValue(num, "transferred"),
+               readNoteMetaValue(num, "phone_title"));
 }
 
 // ── Obsidian/GitHub push state (stored in .meta) ────────────────────────────
@@ -314,7 +343,9 @@ void markNoteObsidianPushed(int num, bool pushed) {
   String synced  = readNoteMetaValue(num, "synced");
   String title   = readNoteMetaValue(num, "title");
   String uid     = readNoteMetaValue(num, "uid");
-  writeMetaAll(num, created, tag, synced, pushed ? "1" : "0", title, uid);
+  writeMetaAll(num, created, tag, synced, pushed ? "1" : "0", title, uid,
+               readNoteMetaValue(num, "transferred"),
+               readNoteMetaValue(num, "phone_title"));
 }
 
 // Freeze the vault filename stem + display title at first push. Both the MOC
@@ -325,7 +356,9 @@ void freezeVaultMeta(int num, const String& uid, const String& title) {
   String tag     = readNoteMetaValue(num, "tag");
   String synced  = readNoteMetaValue(num, "synced");
   String obs     = readNoteMetaValue(num, "obsidian");
-  writeMetaAll(num, created, tag, synced, obs, title, uid);
+  writeMetaAll(num, created, tag, synced, obs, title, uid,
+               readNoteMetaValue(num, "transferred"),
+               readNoteMetaValue(num, "phone_title"));
 }
 
 String noteTitle(int num) { return readNoteMetaValue(num, "title"); }
@@ -356,6 +389,42 @@ String noteUid(int num) {
 String noteCreatedUtc(int num) {
   return readNoteMetaValue(num, "created_utc");
 }
+
+// ─── Phone-link helpers ───────────────────────────────────────────────────
+
+// Recording start time as a UTC unix second.  Derived from created_utc; 0 when
+// the RTC was never set (the phone then can't key the note on a stable uid).
+uint32_t noteCreatedUnix(int num) {
+  String iso = noteCreatedUtc(num);
+  if (iso.length() < 16) return 0;
+  struct tm utc;
+  memset(&utc, 0, sizeof(struct tm));
+  utc.tm_year = iso.substring(0, 4).toInt() - 1900;
+  utc.tm_mon  = iso.substring(5, 7).toInt() - 1;
+  utc.tm_mday = iso.substring(8, 10).toInt();
+  utc.tm_hour = iso.substring(11, 13).toInt();
+  utc.tm_min  = iso.substring(14, 16).toInt();
+  utc.tm_sec  = (iso.length() >= 19) ? iso.substring(17, 19).toInt() : 0;
+  time_t epoch = utcTmToEpoch(utc);
+  if (epoch < 1700000000) return 0;
+  return (uint32_t)epoch;
+}
+
+String noteWavPath(int num) {
+  char p[64];
+  snprintf(p, sizeof(p), "%s/note_%03d.wav", NOTES_DIR, num);
+  return String(p);
+}
+
+size_t noteWavBytes(int num) {
+  File f = SD_MMC.open(noteWavPath(num).c_str());
+  if (!f) return 0;
+  size_t sz = f.size();
+  f.close();
+  return sz;
+}
+
+// ─── Time helpers (continued) ─────────────────────────────────────────────
 
 String utcToLocalDeviceLabel(const String& utcIso) {
   if (utcIso.length() < 16) return "time not set";

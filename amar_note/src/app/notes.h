@@ -24,6 +24,11 @@ void   writeNoteMeta(int num, const char* tag);
 bool   noteObsidianPushed(int num);
 void   markNoteObsidianPushed(int num, bool pushed);
 
+// Phone-link ack state (spec v1): persisted in the note .meta file.
+bool   noteTransferred(int num);
+void   markNoteTransferred(int num, const char* title);   // title optional (nullptr)
+String notePhoneTitle(int num);
+
 // Vault identity: each note is pushed under a unique, never-reused filename stem
 // keyed on its creation date+time, so two notes can share a title yet link
 // separately and a reused note number can never re-link to a deleted note.
@@ -35,6 +40,12 @@ String noteCreatedUtc(int num);
 String utcToLocalDeviceLabel(const String& utcIso);
 String noteCreatedDeviceLabel(int num);
 String currentUtcIso();
+
+// Phone-link: recording start as UTC unix seconds (0 if RTC never set), the note
+// WAV path and its exact byte size (for the HTTP Content-Length and bytes field).
+uint32_t noteCreatedUnix(int num);
+String   noteWavPath(int num);
+size_t   noteWavBytes(int num);
 
 String notePreviewText(int num, size_t maxLen = 90);
 String noteTickerText(int idx);
