@@ -1,18 +1,11 @@
 #pragma once
 #include <Arduino.h>
 
-// Icons (public — used by screens outside ui.cpp)
-void iconMicWhite(int cx, int cy);
-void iconRecordBig(int cx, int cy);
-void iconCheck(int cx, int cy, bool filled);
+// 48 px status icons, centred on (cx, cy). Other icons are bitmaps drawn with drawIcon() inside ui.cpp.
+void iconCheck(int cx, int cy);
 void iconError(int cx, int cy);
-void iconThinking(int cx, int cy);
-void iconTag(int cx, int cy);
 void iconSync(int cx, int cy);
 void iconWifi(int cx, int cy);
-void iconNoteLines(int cx, int cy);
-// Note: iconCatFace / iconGear / iconUsbPlug / iconSyncSmall are static
-// helpers used only inside ui.cpp and are NOT declared here.
 
 // Layout helpers
 void drawHeader(const char* title, const char* rightInfo = nullptr);
@@ -26,11 +19,6 @@ void drawSoftFrame();
 void drawProductWordmark(int cx, int y, uint8_t color);
 void drawModernPill(int x, int y, int w, int h, const char* label, bool active);
 void drawDotSelector(int cur, int total, int y);
-void drawCheckSmall(int cx, int cy, uint8_t color);
-void drawMinimalDocIcon(int cx, int cy, uint8_t color);
-void drawMinimalTagIcon(int cx, int cy, uint8_t color);
-void drawMinimalCloudIcon(int cx, int cy, uint8_t color);
-void drawMenuTile(int x, int y, int w, int h, const char* label, int icon, bool active);
 void drawNoteCard(int y, int idx, bool active);
 void drawListMenuCard(int y, const char* title, const char* meta, bool active);
 

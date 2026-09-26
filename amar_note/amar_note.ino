@@ -294,7 +294,7 @@ void setup() {
 
   usb_msc_check_boot_flag();
 
-  Serial.println("\n=== Amar Note " FIRMWARE_VERSION " ===");
+  Serial.println("\n=== Note Buddy " FIRMWARE_VERSION " ===");
 
   wokeFromUltraSleep  = (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1);
   delay(50);

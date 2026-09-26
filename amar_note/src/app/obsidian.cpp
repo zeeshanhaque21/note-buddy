@@ -414,7 +414,7 @@ static int githubGetSha(const String& path, String& sha) {
                "?ref=" + cfg::githubBranch();
   std::vector<String> headers = {
     "Authorization: Bearer " + cfg::githubToken(),
-    "User-Agent: AmarNote",
+    "User-Agent: NoteBuddy",
     "Accept: application/vnd.github+json"
   };
   int status; String resp;
@@ -449,7 +449,7 @@ static GhResult githubPutFile(const String& path, const String& content, const S
   String url = "/repos/" + cfg::githubRepo() + "/contents/" + urlEncodePath(path);
   std::vector<String> headers = {
     "Authorization: Bearer " + cfg::githubToken(),
-    "User-Agent: AmarNote",
+    "User-Agent: NoteBuddy",
     "Accept: application/vnd.github+json",
     "Content-Type: application/json"
   };
@@ -482,7 +482,7 @@ static GhResult githubDeleteFile(const String& path, const String& msg) {
   String url = "/repos/" + cfg::githubRepo() + "/contents/" + urlEncodePath(path);
   std::vector<String> headers = {
     "Authorization: Bearer " + cfg::githubToken(),
-    "User-Agent: AmarNote",
+    "User-Agent: NoteBuddy",
     "Accept: application/vnd.github+json",
     "Content-Type: application/json"
   };

@@ -1,7 +1,7 @@
 #pragma once
 #include <Arduino.h>
 
-// Amar Note phone link (BLE + Wi-Fi HTTP), protocol v1.
+// Note Buddy phone link (BLE + Wi-Fi HTTP), protocol v1.
 // Spec: docs/PHONE_LINK_PROTOCOL.md.
 //
 // The BLE stack is only brought up when it is needed (pairing mode, shortly
@@ -40,7 +40,7 @@ struct LinkState {
   bool     connected;     // a phone is connected right now
   bool     wifiUp;        // Wi-Fi + HTTP are up
   String   ip;            // device LAN IP when wifiUp
-  String   name;          // AmarNote-XXXX
+  String   name;          // NoteBuddy-XXXX
   int      pending;       // notes not yet transferred
   uint32_t passkey;       // current pairing passkey when pairing
 };

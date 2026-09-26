@@ -16,3 +16,6 @@ build/
 # paste REAL keys into it, uncomment the next line FIRST so git ignores it:
 # secrets.h
 
+
+# ── Python caches from tools/ ──────────────────────────────────────────────────
+__pycache__/

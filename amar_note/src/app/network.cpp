@@ -303,7 +303,7 @@ String portalHeader(const char* pageTitle, const char* breadcrumb) {
   String h = "";
   // Top bar
   h += "<div class='header'>";
-  h += "<a class='header-brand' href='/'>amar note</a>";
+  h += "<a class='header-brand' href='/'>note buddy</a>";
   h += "<div class='header-status'>";
   h += "<div class='batt-wrap' id='batt-wrap' style='display:none'>";
   h += "<div class='batt-bar'><div class='batt-fill' id='batt-fill' style='width:0%'></div></div>";
@@ -368,7 +368,7 @@ void handlePortalRoot() {
 
   String html = "<!doctype html><html><head><meta charset='utf-8'>"
                 "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-                "<title>Amar Note Portal</title>" + portalCss() + "</head><body>";
+                "<title>Note Buddy Portal</title>" + portalCss() + "</head><body>";
   html += portalHeader("Portal", "");
   html += "<div class='wrap'>";
   html += "<div class='page-title'>notes</div>";
@@ -482,7 +482,7 @@ void handleExportTxt() {
   String filter = "All";
   if (transferServer.hasArg("tag")) filter = transferServer.arg("tag");
 
-  String filename = "amar_notes_export";
+  String filename = "note_buddy_export";
   if (filter != "All") filename += "_" + filter;
   filename += ".txt";
 
@@ -490,7 +490,7 @@ void handleExportTxt() {
   transferServer.setContentLength(CONTENT_LENGTH_UNKNOWN);
   transferServer.send(200, "text/plain", "");
 
-  String chunk = "Amar Note Export\nFilter: " + filter + "\n------------------------------\n\n";
+  String chunk = "Note Buddy Export\nFilter: " + filter + "\n------------------------------\n\n";
   for (int v = 0; v < (int)noteIndex.size(); v++) {
     int i = (int)noteIndex.size() - 1 - v;
     if (!(filter == "All" || filter == String(noteIndex[i].tag))) continue;
@@ -558,7 +558,7 @@ void handleTagsPage() {
 
   String html = "<!doctype html><html><head><meta charset='utf-8'>"
                 "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-                "<title>Amar Note \u00b7 Tags</title>" + portalCss() + "</head><body>";
+                "<title>Note Buddy \u00b7 Tags</title>" + portalCss() + "</head><body>";
   html += portalHeader("Tags", "tags");
   html += "<div class='wrap'>";
   html += "<div class='page-title'>tags</div>";
@@ -637,7 +637,7 @@ void handleProvisionPage() {
 
   String html = "<!doctype html><html><head><meta charset='utf-8'>"
                 "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-                "<title>Amar Note \u00b7 Setup</title>" + portalCss() + "</head><body>";
+                "<title>Note Buddy \u00b7 Setup</title>" + portalCss() + "</head><body>";
   html += portalHeader("Setup", "setup");
   html += "<div class='wrap'>";
   html += "<div class='page-title'>setup</div>";
@@ -815,7 +815,7 @@ void handleProvisionSave() {
 
   String html = "<!doctype html><html><head><meta charset='utf-8'>"
                 "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-                "<title>Amar Note \u00b7 Setup</title>" + portalCss() + "</head><body>";
+                "<title>Note Buddy \u00b7 Setup</title>" + portalCss() + "</head><body>";
   html += portalHeader("Setup", "setup");
   html += "<div class='wrap'>";
   html += "<div class='card' style='margin-top:24px'>";
@@ -879,7 +879,7 @@ void handleOtaPage() {
 
   String html = "<!doctype html><html><head><meta charset='utf-8'>"
                 "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-                "<title>Amar Note \u00b7 Update</title>" + portalCss() + "</head><body>";
+                "<title>Note Buddy \u00b7 Update</title>" + portalCss() + "</head><body>";
   html += portalHeader("Update", "update");
   html += "<div class='wrap'>";
   html += "<div class='page-title'>update</div>";
@@ -1004,11 +1004,11 @@ void handleOtaRun() {
   transferServer.send(200, "text/html",
     "<!doctype html><html><head><meta charset='utf-8'>"
     "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-    "<title>Amar Note &middot; Updating&hellip;</title>"
+    "<title>Note Buddy &middot; Updating&hellip;</title>"
     + portalCss() +
     "</head><body>"
     "<div class='header'>"
-    "<span class='header-brand'>amar note</span>"
+    "<span class='header-brand'>note buddy</span>"
     "</div>"
     "<div class='wrap' style='padding-top:32px'>"
     "<div class='page-title'>updating&hellip;</div>"

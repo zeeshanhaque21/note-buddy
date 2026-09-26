@@ -50,7 +50,7 @@ bool otaCheckGithub(String& latestTag, String& assetUrl, size_t& assetSize) {
   client.printf(
     "GET %s HTTP/1.1\r\n"
     "Host: %s\r\n"
-    "User-Agent: AmarNote/" FIRMWARE_VERSION "\r\n"
+    "User-Agent: NoteBuddy/" FIRMWARE_VERSION "\r\n"
     "Accept: application/vnd.github+json\r\n"
     "%s"
     "Connection: close\r\n\r\n",
@@ -291,7 +291,7 @@ static bool otaDownloadAndFlashOnce(const String& browserDownloadUrl,
     c.printf(
       "GET %s HTTP/1.1\r\n"
       "Host: %s\r\n"
-      "User-Agent: AmarNote/" FIRMWARE_VERSION "\r\n"
+      "User-Agent: NoteBuddy/" FIRMWARE_VERSION "\r\n"
       "Accept: application/octet-stream\r\n"
       "Connection: close\r\n\r\n",
       path.c_str(), host.c_str()

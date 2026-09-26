@@ -80,7 +80,7 @@
 #define NVS_NAMESPACE  "amar"
 
 /* SoftAP setup portal SSID — shown when device has no Wi-Fi credentials */
-#define SETUP_SSID     "AmarNote-Setup"
+#define SETUP_SSID     "NoteBuddy-Setup"
 
 /* UI timing */
 #define REC_HOLD_MS         350
@@ -112,7 +112,7 @@
 #define SETTINGS_COUNT  7
 
 /* Firmware version — bump here only; FW_VERSION is an alias for back-compat */
-#define FIRMWARE_VERSION  "v1.7.2"
+#define FIRMWARE_VERSION  "v1.8.0"
 #define FW_VERSION        FIRMWARE_VERSION
 
 /* OTA update source — GitHub releases for this repo */

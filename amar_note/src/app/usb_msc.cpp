@@ -82,8 +82,8 @@ void usb_msc_check_boot_flag() {
 
   // Register MSC and start USB as mass-storage only (no CDC).
   static USBMSC msc;
-  msc.vendorID("Amar");
-  msc.productID("Note SD Card");
+  msc.vendorID("Note");
+  msc.productID("Buddy SD Card");
   msc.productRevision("1.0");
   msc.onRead(mscRead);
   msc.onWrite(mscWrite);

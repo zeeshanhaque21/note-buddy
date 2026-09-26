@@ -26,7 +26,7 @@ volatile bool g_stopRecording = false;
 // Cleared at the start of every record() call so stale state never lingers.
 bool g_lastRecTooShort = false;
 
-// Amar Note — audio capture (producer) and SD-write (consumer) run on separate
+// Note Buddy: audio capture (producer) and SD-write (consumer) run on separate
 // cores connected by a PSRAM ring buffer. The producer keeps draining the I2S
 // DMA at line rate so a slow SD write only grows the ring instead of dropping samples.
 struct RecCtx {

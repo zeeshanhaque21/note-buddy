@@ -1,4 +1,4 @@
-# Amar Note 🎙️→📝
+# Note Buddy 🎙️→📝
 
 **A pocket voice-note device that records your voice, transcribes it, and uses AI to turn rambling speech into clean, coherent notes — synced straight to a GitHub repo and ready for Obsidian.**
 
@@ -21,7 +21,7 @@ Tap a button, talk, tap again. A few seconds later a tidy Markdown note — with
 
 ## 🙏 Credits
 
-Amar Note builds on **Forrest Note**, which itself builds on the original **Pala Note** firmware — full credit to the upstream authors for the hardware bring-up, the e-ink/audio/codec drivers, the recording engine, and the device UI. This project stands on top of both layers of work.
+Note Buddy (called Note Buddy before v1.8.0) builds on **Forrest Note**, which itself builds on the original **Pala Note** firmware — full credit to the upstream authors for the hardware bring-up, the e-ink/audio/codec drivers, the recording engine, and the device UI. This project stands on top of both layers of work.
 
 > Original project: **Pala Note** — <https://ko-fi.com/s/674a1a82e0>
 > Huge thanks to the Pala Note author for the original device and firmware that made this possible.
@@ -49,11 +49,12 @@ Credit where it's due — the original firmware already provided: voice **record
 | 🧹 **Two-way delete** | ➕ New | Deleting a note on-device also removes it from the GitHub vault. |
 | 🗑️ **Erase All** | ➕ New | **Settings → Erase All** with Device-only or Device+GitHub options. |
 
-### What this fork (Amar Note) adds
+### What this fork (Note Buddy) adds
 
 | Upgrade | Type | What changed |
 |---|---|---|
-| 🎨 **Rebrand** | 🔁 Changed | All user-facing strings, portal pages, hotspot name (`AmarNote-Setup`), boot banner, and sleep-screen logo updated to Amar Note. |
+| 🎨 **Rebrand** | 🔁 Changed | All user-facing strings, portal pages, hotspot name (`NoteBuddy-Setup`), Bluetooth name (`NoteBuddy-XXXX`), boot banner, and sleep-screen logo updated to Note Buddy. |
+| 🖼️ **Icon set** | 🔁 Changed | On-screen icons are Lucide line icons rendered pixel-exact for the 1-bit panel (`tools/icons/gen_icons.py`); preview every screen on a Mac with `tools/screen-sim/render.sh`. |
 | 🎤 **Groq STT (free tier)** | ➕ New | Optional Groq `whisper-large-v3-turbo` transcription — no credit card needed. Switch providers in the portal. |
 | 🤖 **Selectable AI enrichment backend** | ➕ New | AI note cleanup can use **OpenAI `gpt-4o-mini`** (default) or any of three **Groq Llama models** (`llama-3.3-70b-versatile`, `llama-3.1-8b-instant`, `llama-4-scout-17b-16e-instruct`). Switch provider and model in the portal — no reflash needed. |
 | 🗂️ **Portal provider links** | ➕ New | Setup page now shows direct links to OpenAI, Groq, and GitHub PAT pages. |
@@ -90,7 +91,7 @@ The Tamagotchi feature module is derived from **[pala-nekogotchi](https://github
 
 ## 🧰 Hardware
 
-Amar Note supports **two Waveshare ESP32-S3 1.54″ e-Paper boards** — pick whichever suits you:
+Note Buddy supports **two Waveshare ESP32-S3 1.54″ e-Paper boards** — pick whichever suits you:
 
 | Board | Touch | Buttons | Notes |
 |---|---|---|---|
@@ -112,7 +113,7 @@ Waveshare has shipped two MCU revisions of the ESP32-S3-ePaper-1.54 / Touch-ePap
 | **V1** | ESP32-S3FH4R2 | 4 MB | 2 MB | ❌ Not supported |
 | **V2** (current) | **ESP32-S3-PICO-1-N8R8** | **8 MB** | **8 MB OPI** | ✅ Supported |
 
-Amar Note is compiled and tuned for the **N8R8** variant (8 MB flash + 8 MB OPI PSRAM). The build flags, PSRAM configuration (`PSRAM=opi`), custom partition table, and ring-buffer recording engine all depend on this. The V1 board's 2 MB PSRAM is insufficient for the PSRAM-backed ring buffer and cannot be supported without significant re-engineering.
+Note Buddy is compiled and tuned for the **N8R8** variant (8 MB flash + 8 MB OPI PSRAM). The build flags, PSRAM configuration (`PSRAM=opi`), custom partition table, and ring-buffer recording engine all depend on this. The V1 board's 2 MB PSRAM is insufficient for the PSRAM-backed ring buffer and cannot be supported without significant re-engineering.
 
 If you're purchasing new hardware, both current Waveshare product pages ship V2 boards. If you have an older unit, check the MCU module label on the back of the board: the V2 module is marked **ESP32-S3-PICO-1**.
 
@@ -150,7 +151,7 @@ The printable enclosure is the original creator's hardware design — download f
 
 **1. Install toolchain & build:**
 ```
-Set up my environment to build this Amar Note ESP32-S3 firmware. Install arduino-cli if missing,
+Set up my environment to build this Note Buddy ESP32-S3 firmware. Install arduino-cli if missing,
 install the esp32 board core version 3.2.0, and install the "Adafruit GFX Library" and "ArduinoJson"
 libraries. Then compile the sketch in ./amar_note for an ESP32-S3 N8R8 board using these options:
 PSRAM=opi, PartitionScheme=custom, CDCOnBoot=cdc, FlashSize=8M. Report any errors.
@@ -158,7 +159,7 @@ PSRAM=opi, PartitionScheme=custom, CDCOnBoot=cdc, FlashSize=8M. Report any error
 
 **2. Flash it:**
 ```
-Flash the Amar Note firmware in ./amar_note to my connected ESP32-S3 device. Hold the record
+Flash the Note Buddy firmware in ./amar_note to my connected ESP32-S3 device. Hold the record
 button (BOOT/GPIO0), plug in USB while holding, keep holding until the write finishes.
 Detect the serial port, then run the upload with PSRAM=opi, PartitionScheme=custom,
 CDCOnBoot=cdc, FlashSize=8M. Confirm when hash is verified.
@@ -202,8 +203,8 @@ arduino-cli compile --upload -p /dev/cu.usbmodemXXXX \
 
 ## 🔧 Setup — provision over the hotspot
 
-1. Power on. With no Wi-Fi stored, device broadcasts **`AmarNote-Setup`**.
-2. Connect phone/laptop to `AmarNote-Setup`.
+1. Power on. With no Wi-Fi stored, device broadcasts **`NoteBuddy-Setup`**.
+2. Connect phone/laptop to `NoteBuddy-Setup`.
 3. Open browser to **`http://192.168.4.1`**.
 4. Fill in Wi-Fi credentials, GitHub repo/token, and vault folder.
 5. Enter your **OpenAI API key** and/or **Groq API key** depending on which providers you want to use.
@@ -299,7 +300,7 @@ The SD card appears on your host computer as a standard USB drive — browse, co
 
 ## 🔄 Over-the-air updates (OTA)
 
-Amar Note can update its own firmware over Wi-Fi — no USB cable required after the first install.
+Note Buddy can update its own firmware over Wi-Fi — no USB cable required after the first install.
 
 ### How it works
 
@@ -446,6 +447,6 @@ Timezone is set at compile time via `DEVICE_TZ_POSIX` in `config.h`. The default
 - **Notes not syncing** → check that `ghon` is `true` in the portal, and that your PAT has **Contents: Read and write** on the correct repo.
 - **Wrong timestamps on notes** → update `DEVICE_TZ_POSIX` in `config.h` to match your timezone and reflash.
 - **Enrichment silently skipped** → confirm the correct API key is set for your chosen `enrichprov`. Check the serial monitor — the firmware logs which provider it is trying and why it skipped.
-- **NVS namespace mismatch after upgrading from Forrest Note** → the namespace changed from `forrest` to `amar`. Do a full flash-erase (`esptool.py erase_flash`) before flashing Amar Note for the first time, then re-provision via the portal.
+- **NVS namespace mismatch after upgrading from Forrest Note** → the namespace changed from `forrest` to `amar`. Do a full flash-erase (`esptool.py erase_flash`) before flashing Note Buddy for the first time, then re-provision via the portal.
 - **OTA stuck on "Connecting"** → ensure your GitHub token (`ghtok`) is set in the portal — the OTA download requires it to authenticate the release asset. Check the serial monitor for `[OTA]` log lines to see the HTTP status returned.
 - **OTA flash failed** → the device stays on the current firmware automatically. Check the serial monitor for `[OTA] CDN HTTP` and `Update.begin/write/end` error strings. Most common cause is a low-battery condition mid-flash — keep the device plugged in.

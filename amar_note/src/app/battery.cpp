@@ -59,20 +59,23 @@ bool isBatteryCharging() {
   return readBatteryVoltage() > 4.30f;
 }
 
-void drawThickArcDot(int cx, int cy, int r, int deg, int thickness, uint8_t color) {
-  float a = ((float)deg - 90.0f) * PI / 180.0f;
-  int x = cx + (int)roundf(cosf(a) * r);
-  int y = cy + (int)roundf(sinf(a) * r);
-  if (thickness <= 1) px(x, y, color);
-  else fillCircle(x, y, thickness / 2, color);
-}
-
+// A 1 px track with a 4 px charge arc from 12 o'clock clockwise, filled pixel by pixel (by radius and angle) so
+// the arc edge is smooth instead of a chain of dots.
 void drawBatteryRing(int percent) {
   const int cx = 100, cy = 100, r = 82;
   strokeCircle(cx, cy, r, 1, BLACK);
   if (percent < 0) return;
   percent = constrain(percent, 0, 100);
-  int endDeg = (360 * percent) / 100;
-  for (int deg = 0; deg <= endDeg; deg += 2)
-    drawThickArcDot(cx, cy, r, deg, 3, BLACK);
+  const float endDeg = 360.0f * percent / 100.0f;
+  const float rIn = r - 1.5f, rOut = r + 2.5f;
+  for (int y = cy - r - 3; y <= cy + r + 3; y++) {
+    for (int x = cx - r - 3; x <= cx + r + 3; x++) {
+      float dx = x - cx, dy = y - cy;
+      float d2 = dx * dx + dy * dy;
+      if (d2 < rIn * rIn || d2 > rOut * rOut) continue;
+      float deg = atan2f(dx, -dy) * 180.0f / PI;
+      if (deg < 0) deg += 360.0f;
+      if (deg <= endDeg) px(x, y, BLACK);
+    }
+  }
 }

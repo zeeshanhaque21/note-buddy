@@ -4,7 +4,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // You normally do NOT need to edit this file.
 //
-// Amar Note is provisioned at runtime over its Wi-Fi setup hotspot
+// Note Buddy is provisioned at runtime over its Wi-Fi setup hotspot
 // (see the README → "Setup"). Leave the "...." placeholders below and the
 // firmware will boot straight into setup mode on first launch.
 //

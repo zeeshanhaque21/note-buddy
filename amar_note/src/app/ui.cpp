@@ -8,6 +8,7 @@
 #include "battery.h"
 #include "rtc.h"
 #include "../../logo_bitmap.h"
+#include "icon_bitmaps.h"
 #include "../../sounds.h"
 #include "config_store.h"
 #include "phone_link.h"
@@ -17,154 +18,16 @@
 #define H   200
 
 // ─── Icons ─────────────────────────────────────────────────────────────────────────────────────
-void iconMicWhite(int cx, int cy) {
-  fillRect(cx-13, cy-36, 26, 44, WHITE);
-  fillCircle(cx, cy-36, 13, WHITE);
-  fillCircle(cx, cy+8,  13, WHITE);
-  strokeCircle(cx, cy-4, 40, 5, WHITE);
-  fillRect(cx-50, cy-50, 100, 50, BLACK);
-  fillRect(cx-3,  cy+38, 6,  18, WHITE);
-  fillRect(cx-24, cy+54, 48,  5, WHITE);
+// Bitmaps from tools/icons/gen_icons.py: Lucide line icons rendered pixel-exact for the 1-bit panel, one stroke
+// weight per size (24 px menu icons 2 px, 48 px status icons 3 px, 64 px icons 4 px).
+static void drawIcon(const IconBitmap& ic, int cx, int cy, uint8_t col) {
+  drawBitmap1BPP(cx - ic.w / 2, cy - ic.h / 2, ic.bits, ic.w, ic.h, col);
 }
 
-void iconRecordBig(int cx, int cy) {
-  fillCircle(cx, cy, 36, WHITE);
-  strokeCircle(cx, cy, 52, 5, WHITE);
-  strokeCircle(cx, cy, 68, 2, WHITE);
-}
-
-void iconCheck(int cx, int cy, bool filled) {
-  if (filled) {
-    fillCircle(cx, cy, 44, BLACK);
-    for (int t=-3;t<=3;t++) {
-      line(cx-22, cy-2+t, cx-6, cy+17+t, WHITE);
-      line(cx-6,  cy+17+t, cx+30, cy-22+t, WHITE);
-    }
-  } else {
-    strokeCircle(cx, cy, 44, 3, BLACK);
-    for (int t=-2;t<=2;t++) {
-      line(cx-22, cy-2+t, cx-6, cy+17+t, BLACK);
-      line(cx-6,  cy+17+t, cx+30, cy-22+t, BLACK);
-    }
-  }
-}
-
-void iconError(int cx, int cy) {
-  strokeCircle(cx, cy, 44, 3, BLACK);
-  for (int t=-3;t<=3;t++) {
-    line(cx-22, cy-22+t, cx+22, cy+22+t, BLACK);
-    line(cx+22, cy-22+t, cx-22, cy+22+t, BLACK);
-  }
-}
-
-void iconThinking(int cx, int cy) {
-  fillCircle(cx-28, cy, 8, BLACK);
-  fillCircle(cx,    cy, 8, BLACK);
-  fillCircle(cx+28, cy, 8, BLACK);
-}
-
-void iconTag(int cx, int cy) {
-  const int pts[5][2] = {
-    {cx-26, cy+4}, {cx-4, cy-18}, {cx+32, cy-18},
-    {cx+32, cy+12}, {cx+4,  cy+36}
-  };
-  for(int i=0;i<4;i++) thickLine(pts[i][0],pts[i][1],pts[i+1][0],pts[i+1][1],4,BLACK);
-  thickLine(pts[4][0],pts[4][1],pts[0][0],pts[0][1],4,BLACK);
-  fillCircle(cx-2, cy-4, 5, BLACK);
-}
-
-void iconSync(int cx, int cy) {
-  strokeCircle(cx, cy, 40, 4, BLACK);
-  fillRect(cx+16, cy-46, 20, 20, WHITE);
-  thickLine(cx+16, cy-36, cx+36, cy-36, 3, BLACK);
-  thickLine(cx+36, cy-36, cx+26, cy-46, 3, BLACK);
-  thickLine(cx+36, cy-36, cx+26, cy-26, 3, BLACK);
-  fillRect(cx-36, cy+26, 20, 20, WHITE);
-  thickLine(cx-36, cy+36, cx-16, cy+36, 3, BLACK);
-  thickLine(cx-16, cy+36, cx-26, cy+26, 3, BLACK);
-  thickLine(cx-16, cy+36, cx-26, cy+46, 3, BLACK);
-}
-
-void iconWifi(int cx, int cy) {
-  int base = cy + 26;
-  strokeCircle(cx, base, 50, 5, BLACK);
-  strokeCircle(cx, base, 32, 5, BLACK);
-  strokeCircle(cx, base, 14, 5, BLACK);
-  fillRect(0, base, W, H - base, WHITE);
-  fillCircle(cx, base, 5, BLACK);
-}
-
-void iconNoteLines(int cx, int cy) {
-  fillRect(cx-32, cy-12, 64, 6, BLACK);
-  fillRect(cx-32, cy+2,  64, 6, BLACK);
-  fillRect(cx-32, cy+16, 44, 6, BLACK);
-}
-
-void iconUsbDrive(int cx, int cy) {
-  strokeRoundRect(cx-32, cy-18, 56, 36, 5, 3, BLACK);
-  fillRect(cx+24, cy-8, 16, 16, BLACK);
-  fillRect(cx+27, cy-5, 4, 5, WHITE);
-  fillRect(cx+27, cy+2, 4, 5, WHITE);
-  fillCircle(cx-12, cy, 4, BLACK);
-  hline(cx-24, cy-6, 30, BLACK);
-  hline(cx-24, cy+2, 22, BLACK);
-}
-
-// ── Menu tile icon: circular sync arrows (small, centred in tile) ──────────────────
-static void iconSyncSmall(int cx, int cy, uint8_t col) {
-  strokeCircle(cx, cy, 12, 2, col);
-  fillRect(cx+7, cy-14, 7, 7, col == WHITE ? BLACK : WHITE);
-  thickLine(cx+7,  cy-12, cx+13, cy-12, 2, col);
-  thickLine(cx+13, cy-12, cx+9,  cy-17, 2, col);
-  thickLine(cx+13, cy-12, cx+9,  cy-7,  2, col);
-  fillRect(cx-14, cy+7, 7, 7, col == WHITE ? BLACK : WHITE);
-  thickLine(cx-13, cy+12, cx-7,  cy+12, 2, col);
-  thickLine(cx-7,  cy+12, cx-11, cy+17, 2, col);
-  thickLine(cx-7,  cy+12, cx-11, cy+7,  2, col);
-}
-
-// ── Menu tile icon: gear / cog (Settings) ──────────────────────────────────
-static void iconGear(int cx, int cy, uint8_t col) {
-  strokeCircle(cx, cy, 12, 2, col);
-  fillCircle(cx, cy, 5, col);
-  strokeCircle(cx, cy, 5, 2, col == WHITE ? BLACK : WHITE);
-  const int toothLen = 5;
-  const float angles[6] = {0.0f, 1.047f, 2.094f, 3.141f, 4.189f, 5.236f};
-  for (int i = 0; i < 6; i++) {
-    float a = angles[i];
-    int x0 = cx + (int)(12 * cosf(a));
-    int y0 = cy + (int)(12 * sinf(a));
-    int x1 = cx + (int)((12 + toothLen) * cosf(a));
-    int y1 = cy + (int)((12 + toothLen) * sinf(a));
-    thickLine(x0, y0, x1, y1, 3, col);
-  }
-}
-
-// ── Menu tile icon: USB trident / plug ───────────────────────────────────────
-static void iconUsbPlug(int cx, int cy, uint8_t col) {
-  strokeRoundRect(cx-9, cy-4, 18, 12, 3, 2, col);
-  fillRect(cx-2, cy+8, 4, 8, col);
-  fillRect(cx-1, cy-14, 3, 10, col);
-  thickLine(cx-6, cy-14, cx-6, cy-9, 2, col);
-  thickLine(cx-6, cy-14, cx-1, cy-14, 2, col);
-  thickLine(cx+6, cy-14, cx+6, cy-9, 2, col);
-  thickLine(cx+6, cy-14, cx+1, cy-14, 2, col);
-  fillCircle(cx, cy-17, 2, col);
-}
-
-// ── Menu tile icon: cute cat face (Pixi Cat) ─────────────────────────────────
-static void iconCatFace(int cx, int cy, uint8_t col) {
-  strokeCircle(cx, cy+2, 13, 2, col);
-  fillTriangle(cx-13, cy-8,  cx-6,  cy-8,  cx-10, cy-18, col);
-  fillTriangle(cx+13, cy-8,  cx+6,  cy-8,  cx+10, cy-18, col);
-  fillCircle(cx-5, cy,   2, col);
-  fillCircle(cx+5, cy,   2, col);
-  fillCircle(cx,   cy+4, 1, col);
-  thickLine(cx-5, cy+6, cx-2, cy+9,  2, col);
-  thickLine(cx-2, cy+9, cx,   cy+7,  2, col);
-  thickLine(cx,   cy+7, cx+2, cy+9,  2, col);
-  thickLine(cx+2, cy+9, cx+5, cy+6,  2, col);
-}
+void iconCheck(int cx, int cy) { drawIcon(ICON_CHECK_48, cx, cy, BLACK); }
+void iconError(int cx, int cy) { drawIcon(ICON_ERROR_48, cx, cy, BLACK); }
+void iconSync(int cx, int cy)  { drawIcon(ICON_SYNC_48, cx, cy, BLACK); }
+void iconWifi(int cx, int cy)  { drawIcon(ICON_WIFI_48, cx, cy, BLACK); }
 
 // ─── Layout helpers ─────────────────────────────────────────────────────────────────────────────────
 void drawHeader(const char* title, const char* rightInfo) {
@@ -219,6 +82,13 @@ void drawTinyHint(const char* left, const char* right) {
   (void)left; (void)right;
 }
 
+// Screen title with a rule under it. Content starts at TITLE_BOTTOM + 4 or lower.
+static const int TITLE_BOTTOM = 29;
+static void drawTitle(const char* title) {
+  drawStr(16, 9, title, 1, BLACK);
+  hline(16, TITLE_BOTTOM, W-32, BLACK);
+}
+
 void drawKicker(const char* txt, int y) {
   char up[40]; uppercaseCopy(up, txt, sizeof(up));
   drawStrC(W/2, y, up, 1, BLACK);
@@ -229,8 +99,7 @@ void drawSoftFrame() {
 }
 
 void drawProductWordmark(int cx, int y, uint8_t color) {
-  drawStr(cx - textW("amar", 2) / 2, y,      "amar", 2, color);
-  drawStr(cx - textW("note", 2) / 2, y + 22, "note", 2, color);
+  drawStrC(cx, y, "note buddy", 2, color);
 }
 
 void drawModernPill(int x, int y, int w, int h, const char* label, bool active) {
@@ -250,45 +119,6 @@ void drawDotSelector(int cur, int total, int y) {
     if (i == cur) fillCircle(x, y, 4, BLACK);
     else          strokeCircle(x, y, 4, 1, BLACK);
   }
-}
-
-void drawCheckSmall(int cx, int cy, uint8_t color) {
-  strokeCircle(cx, cy, 13, 1, color);
-  thickLine(cx-6, cy, cx-1, cy+5, 2, color);
-  thickLine(cx-1, cy+5, cx+8, cy-6, 2, color);
-}
-
-void drawMinimalDocIcon(int cx, int cy, uint8_t color) {
-  strokeRoundRect(cx-13, cy-16, 26, 32, 3, 2, color);
-  hline(cx-7, cy-5, 14, color);
-  hline(cx-7, cy+4, 14, color);
-  hline(cx-7, cy+13, 9, color);
-}
-
-void drawMinimalTagIcon(int cx, int cy, uint8_t color) {
-  thickLine(cx-13, cy, cx-2, cy-13, 2, color);
-  thickLine(cx-2, cy-13, cx+14, cy-13, 2, color);
-  thickLine(cx+14, cy-13, cx+14, cy+2, 2, color);
-  thickLine(cx+14, cy+2, cx+2, cy+15, 2, color);
-  thickLine(cx+2, cy+15, cx-13, cy, 2, color);
-  fillCircle(cx+4, cy-5, 3, color);
-}
-
-void drawMinimalCloudIcon(int cx, int cy, uint8_t color) {
-  strokeCircle(cx-8, cy+2, 10, 2, color);
-  strokeCircle(cx+4, cy-4, 13, 2, color);
-  strokeCircle(cx+15, cy+4, 9, 2, color);
-  fillRect(cx-22, cy+4, 47, 16, WHITE);
-  hline(cx-21, cy+10, 44, color);
-}
-
-void drawMenuTile(int x, int y, int w, int h, const char* label, int icon, bool active) {
-  if (active) fillRoundRect(x, y, w, h, 12, BLACK);
-  else        strokeRoundRect(x, y, w, h, 12, 1, BLACK);
-  uint8_t col = active ? WHITE : BLACK;
-  int cx = x + w/2;
-  fillCircle(cx, y + 17, 4, col);
-  drawStrInBox(x + 4, y + 29, w - 8, 18, label, 1, col);
 }
 
 void drawNoteCard(int y, int idx, bool active) {
@@ -339,58 +169,55 @@ void showIdle() {
   int  batt     = readBatteryPercent();
   bool charging = isBatteryCharging();
   drawBatteryRing(batt);
-  drawProductWordmark(100, 58, BLACK);
+  drawIcon(ICON_BUDDY, 100, 60, BLACK);
+  drawProductWordmark(100, 92, BLACK);
 
   char b[8];
   if (batt < 0) snprintf(b, sizeof(b), "--");
   else          snprintf(b, sizeof(b), "%d%%", batt);
 
+  // Battery row: bolt, battery and percentage share one vertical centre line.
+  const int rowCy = 146;
   const int iconW = 18;
   const int iconH = 10;
   const int iconTotalW = iconW + 2;
-  const int gap   = 4;
+  const int gap   = 5;
   int tw      = textW(b, 1);
   int boltW   = charging ? 14 : 0;
   int totalW  = boltW + iconTotalW + gap + tw;
   int startX  = 100 - totalW / 2;
 
   int cx = startX;
-  if (charging) { drawBolt(cx, 131); cx += boltW; }
-  drawBatteryIcon(cx, 135, iconW, iconH, batt, BLACK);
+  if (charging) { drawBolt(cx, rowCy - 9); cx += boltW; }
+  drawBatteryIcon(cx, rowCy - iconH / 2, iconW, iconH, batt, BLACK);
   cx += iconTotalW + gap;
-  drawStr(cx, 144, b, 1, BLACK);
+  int mnX, mnY, mxX, mxY;
+  textBoundsFont(b, 1, &mnX, &mnY, &mxX, &mxY);
+  drawStr(cx, rowCy - (mxY - mnY + 1) / 2, b, 1, BLACK);
 
   refresh();
 }
 
 void showBatteryLow(int pct) {
   fillRect(0, 0, W, H, BLACK);
-  fillRect(95, 48, 10, 50, WHITE);
-  fillRect(95, 108, 10, 10, WHITE);
+  drawIcon(ICON_BATTERY_LOW_64, 100, 84, WHITE);
   char buf[8]; snprintf(buf, sizeof(buf), "%d%%", pct);
   drawStrC(100, 132, buf,       2, WHITE);
-  drawStrC(100, 160, "battery", 1, WHITE);
-  drawStrC(100, 176, "low",     1, WHITE);
+  drawStrC(100, 164, "battery low", 1, WHITE);
   refresh();
 }
 
 // ─── Recording screen: animated microphone with sound arcs ───────────────────────────────────────────
 static float recCircleR = 24.0f;
 
-static void drawMicBody(int cx, int micCy) {
-  fillRoundRect(cx - 11, micCy - 18, 22, 36, 10, BLACK);
-  fillCircle(cx, micCy - 18, 11, BLACK);
-  strokeCircle(cx, micCy, 22, 3, BLACK);
-  fillRect(cx - 26, micCy - 26, 52, 28, WHITE);
-  fillRect(cx - 1, micCy + 18, 3, 14, BLACK);
-  fillRect(cx - 15, micCy + 31, 30, 3, BLACK);
-}
+// Arcs closer than this would touch the 64 px mic (its cradle is 37 px wide).
+static const int MIC_CLEAR_R = 32;
 
 static void drawSoundArcs(int cx, int micCy, int arcR) {
-  if (arcR < 26) return;
-  strokeCircle(cx, micCy, arcR,      2, BLACK);
+  if (arcR < MIC_CLEAR_R) return;
+  strokeCircle(cx, micCy, arcR,      3, BLACK);
   int inner = arcR - 12;
-  if (inner > 24) strokeCircle(cx, micCy, inner, 2, BLACK);
+  if (inner >= MIC_CLEAR_R) strokeCircle(cx, micCy, inner, 3, BLACK);
   int maskH = arcR / 2 + 2;
   fillRect(cx - arcR - 4, micCy - arcR - 4, 2*(arcR+4), maskH + 4, WHITE);
   fillRect(cx - arcR - 4, micCy + arcR - maskH + 2, 2*(arcR+4), maskH + 6, WHITE);
@@ -408,7 +235,7 @@ static void drawRecordingScreen(uint32_t elapsedMs, int level) {
   int micCy  = 90;
   int arcR   = (int)(recCircleR + 0.5f);
   drawSoundArcs(cx, micCy, arcR);
-  drawMicBody(cx, micCy);
+  drawIcon(ICON_MIC_64, cx, micCy, BLACK);
 }
 
 void showRecording() {
@@ -425,10 +252,10 @@ void showRecordingLive(uint32_t elapsedMs, int level) {
 
 void showSaved(int num) {
   clearWhite();
-  drawCheckSmall(100, 46, BLACK);
-  drawStrC(100, 76, "saved", 1, BLACK);
+  iconCheck(100, 64);
+  drawStrC(100, 100, "saved", 1, BLACK);
   char b[8]; snprintf(b, sizeof(b), "#%03d", num);
-  drawStrC(100, 105, b, 2, BLACK);
+  drawStrC(100, 122, b, 2, BLACK);
   refresh();
 }
 
@@ -454,61 +281,29 @@ void showTagSelect(int cursor) {
 // ─── Menu layout ─────────────────────────────────────────────────────────────────────────────────
 void showMenu(int cursor) {
   clearWhite();
-  drawStr(16, 14, "menu", 1, BLACK);
-  hline(16, 26, W-32, BLACK);
+  drawTitle("menu");
 
-  const int tileAy = 30, tileAh = 50;
-  const int tileL_x = 8,   tileL_w = 90;
-  const int tileR_x = 102, tileR_w = 90;
-
-  // Notes tile
-  {
-    bool active = (cursor == 0);
-    if (active) fillRoundRect(tileL_x, tileAy, tileL_w, tileAh, 10, BLACK);
-    else        strokeRoundRect(tileL_x, tileAy, tileL_w, tileAh, 10, 1, BLACK);
-    uint8_t col = active ? WHITE : BLACK;
-    drawMinimalDocIcon(tileL_x + tileL_w/2, tileAy + 18, col);
-    drawStrInBox(tileL_x + 2, tileAy + tileAh - 16, tileL_w - 4, 14, "Notes", 1, col);
-  }
-
-  // Tags tile
-  {
-    bool active = (cursor == 1);
-    if (active) fillRoundRect(tileR_x, tileAy, tileR_w, tileAh, 10, BLACK);
-    else        strokeRoundRect(tileR_x, tileAy, tileR_w, tileAh, 10, 1, BLACK);
-    uint8_t col = active ? WHITE : BLACK;
-    drawMinimalTagIcon(tileR_x + tileR_w/2, tileAy + 18, col);
-    drawStrInBox(tileR_x + 2, tileAy + tileAh - 16, tileR_w - 4, 14, "Tags", 1, col);
-  }
-
-  const int gridTileW = 88, gridTileH = 48, gridR = 8;
-  const int gridLx = 8, gridRx = 104;
-  const int gridTy = 86, gridBy = 138;
-  const int iconOffY = 16;
-  const int lblH    = 13;
-
-  struct { int x; int y; int idx; const char* label; } tiles[4] = {
-    { gridLx, gridTy,  2, "Sync"     },
-    { gridRx, gridTy,  3, "Settings" },
-    { gridLx, gridBy,  4, "USB"      },
-    { gridRx, gridBy,  5, "Pixi Cat" },
+  // 2 x 3 grid: 88 x 50 tiles, 8 px outer margin, 8 px column and 5 px row gaps. Menu index = tile order.
+  const int tileW = 88, tileH = 50, tileR = 10;
+  const int colX[2] = { 8, 104 };
+  const int rowY[3] = { 34, 89, 144 };
+  struct { const IconBitmap* icon; const char* label; } tiles[MENU_COUNT] = {
+    { &ICON_NOTES_24,    "Notes"    },
+    { &ICON_TAG_24,      "Tags"     },
+    { &ICON_SYNC_24,     "Sync"     },
+    { &ICON_SETTINGS_24, "Settings" },
+    { &ICON_DRIVE_24,    "USB"      },
+    { &ICON_CAT_24,      "Pixi Cat" },
   };
 
-  for (int t = 0; t < 4; t++) {
-    int x = tiles[t].x, y = tiles[t].y, mi = tiles[t].idx;
-    bool active = (cursor == mi);
-    if (active) fillRoundRect(x, y, gridTileW, gridTileH, gridR, BLACK);
-    else        strokeRoundRect(x, y, gridTileW, gridTileH, gridR, 1, BLACK);
+  for (int i = 0; i < MENU_COUNT; i++) {
+    int x = colX[i % 2], y = rowY[i / 2];
+    bool active = (cursor == i);
+    if (active) fillRoundRect(x, y, tileW, tileH, tileR, BLACK);
+    else        strokeRoundRect(x, y, tileW, tileH, tileR, 1, BLACK);
     uint8_t col = active ? WHITE : BLACK;
-    int icx = x + gridTileW / 2;
-    int icy = y + iconOffY;
-    switch (mi) {
-      case 2: iconSyncSmall(icx, icy, col); break;
-      case 3: iconGear(icx, icy, col);      break;
-      case 4: iconUsbPlug(icx, icy, col);   break;
-      case 5: iconCatFace(icx, icy, col);   break;
-    }
-    drawStrInBox(x + 2, y + gridTileH - lblH - 2, gridTileW - 4, lblH, tiles[t].label, 1, col);
+    drawIcon(*tiles[i].icon, x + tileW / 2, y + 16, col);
+    drawStrInBox(x + 2, y + 30, tileW - 4, 14, tiles[i].label, 1, col);
   }
 
   refresh();
@@ -529,7 +324,7 @@ void showTagBrowser(int cursor) {
   int cnt = 0;
   for (int i=0; i<(int)noteIndex.size(); i++)
     if (strcmp(noteIndex[i].tag, tags[cursor])==0) cnt++;
-  char cb[20]; snprintf(cb, sizeof(cb), "%d notes", cnt);
+  char cb[20]; snprintf(cb, sizeof(cb), cnt == 1 ? "%d note" : "%d notes", cnt);
   drawStrC(100, 130, cb, 1, BLACK);
   refresh();
 }
@@ -547,8 +342,8 @@ void showNoteList(int cursor) {
   int cw = textW(cb, 1);
   drawStr(W-16-cw, 14, cb, 1, BLACK);
   if (count <= 0) {
-    drawMinimalDocIcon(100, 76, BLACK);
-    drawStrC(100, 116, "no notes yet", 1, BLACK);
+    drawIcon(ICON_NOTES_48, 100, 84, BLACK);
+    drawStrC(100, 120, "no notes yet", 1, BLACK);
     refresh();
     return;
   }
@@ -599,8 +394,8 @@ void showNoteDetail(int cursor) {
       hline(0, 179, W, BLACK);
     }
   } else {
-    iconThinking(100, 82);
-    drawStrC(100, 122, "not synced", 1, BLACK);
+    drawIcon(ICON_WAITING_48, 100, 88, BLACK);
+    drawStrC(100, 124, "not synced", 1, BLACK);
   }
   refresh();
 }
@@ -624,7 +419,7 @@ void showDeleteConfirm(int noteNum) {
 void showObsidianSync(int done, int total) {
   clearWhite();
   drawKicker("vault", 20);
-  iconSync(100, 76);
+  drawIcon(ICON_VAULT_48, 100, 72, BLACK);
   int barW = 144, barH = 10, barX = 28, barY = 116;
   strokeRoundRect(barX, barY, barW, barH, 5, 1, BLACK);
   if (total > 0) {
@@ -641,7 +436,7 @@ void showObsidianSync(int done, int total) {
 void showTranscribing(int done, int total) {
   clearWhite();
   drawKicker("syncing", 20);
-  iconThinking(100, 76);
+  iconSync(100, 72);
   int barW = 144, barH = 10, barX = 28, barY = 116;
   strokeRoundRect(barX, barY, barW, barH, 5, 1, BLACK);
   if (total > 0) {
@@ -658,26 +453,26 @@ void showTranscribing(int done, int total) {
 void showWifiConnecting(int attempt, int maxA) {
   clearWhite();
   drawKicker("wifi", 20);
-  iconWifi(100, 84);
-  int barW = 130, barH = 10, barX = 35, barY = 140;
+  iconWifi(100, 76);
+  int barW = 130, barH = 10, barX = 35, barY = 120;
   strokeRoundRect(barX, barY, barW, barH, 5, 1, BLACK);
   int fill = (attempt * (barW - 4)) / max(maxA, 1);
   if (fill > 0) fillRoundRect(barX+2, barY+2, fill, barH-4, 3, BLACK);
   char b[20]; snprintf(b, sizeof(b), "%d / %d", attempt, maxA);
-  drawStrC(100, 164, b, 1, BLACK);
+  drawStrC(100, 142, b, 1, BLACK);
   refresh();
 }
 
 void showDone() {
   clearWhite();
-  drawCheckSmall(100, 70, BLACK);
-  drawStrC(100, 105, "all done", 1, BLACK);
+  iconCheck(100, 80);
+  drawStrC(100, 118, "all done", 1, BLACK);
   refresh();
 }
 
 void showError(const char* msg) {
   clearWhite();
-  iconError(100, 70);
+  iconError(100, 80);
   if (msg && strlen(msg) > 0) drawStrC(100, 118, msg, 1, BLACK);
   else drawStrC(100, 118, "error", 1, BLACK);
   refresh();
@@ -686,7 +481,7 @@ void showError(const char* msg) {
 void showOtaFailed(const char* msg) {
   clearWhite();
   drawKicker("update", 18);
-  iconError(100, 70);
+  iconError(100, 76);
   if (msg && strlen(msg) > 0) drawStrC(100, 118, msg, 1, BLACK);
   else drawStrC(100, 118, "flash failed", 1, BLACK);
   hline(0, 179, W, BLACK);
@@ -716,17 +511,17 @@ void showPlaybackOverlay() {
 void showTransferConnecting() {
   clearWhite();
   drawKicker("transfer", 18);
-  iconWifi(100, 82);
-  drawStrC(100, 138, "connecting", 1, BLACK);
+  iconWifi(100, 80);
+  drawStrC(100, 118, "connecting", 1, BLACK);
   refresh();
 }
 
 void showTransferMode(const char* ip) {
   clearWhite();
   drawKicker("transfer", 16);
-  fillRoundRect(26, 48, 148, 58, 16, BLACK);
-  drawStrInBox(26, 48, 148, 24, "amar note portal", 1, WHITE);
-  drawStrInBox(26, 74, 148, 24, "active", 1, WHITE);
+  fillRoundRect(14, 48, 172, 58, 16, BLACK);
+  drawStrInBox(14, 50, 172, 24, "note buddy portal", 1, WHITE);
+  drawStrInBox(14, 76, 172, 24, "active", 1, WHITE);
   drawStrC(100, 124, "open browser", 1, BLACK);
   drawStrC(100, 146, ip, 1, BLACK);
   drawStrC(100, 169, "hold rec to exit", 1, BLACK);
@@ -741,13 +536,8 @@ void showTransferMode(const char* ip) {
 void showOtaProgress(int pct, const char* stage) {
   clearWhite();
   drawKicker("update", 18);
-  // Download arrow icon (simple downward arrow into a tray)
-  int cx = 100, iy = 68;
-  thickLine(cx, iy - 20, cx, iy + 4,  3, BLACK);   // shaft
-  thickLine(cx - 12, iy - 8, cx, iy + 8,  3, BLACK); // left chevron
-  thickLine(cx + 12, iy - 8, cx, iy + 8,  3, BLACK); // right chevron
-  hline(cx - 18, iy + 14, 36, BLACK);                 // tray base
-  hline(cx - 18, iy + 16, 36, BLACK);
+  int cx = 100;
+  drawIcon(ICON_DOWNLOAD_48, cx, 64, BLACK);
   // Progress bar
   int barW = 144, barH = 12, barX = 28, barY = 100;
   strokeRoundRect(barX, barY, barW, barH, 6, 1, BLACK);
@@ -760,17 +550,16 @@ void showOtaProgress(int pct, const char* stage) {
   char buf[8]; snprintf(buf, sizeof(buf), "%d%%", p);
   drawStrC(cx, barY + barH + 12, buf, 1, BLACK);
   // Stage label (e.g. "downloading" / "flashing" / "rebooting")
-  if (stage && strlen(stage) > 0) drawStrC(cx, barY + barH + 28, stage, 1, BLACK);
+  if (stage && strlen(stage) > 0) drawStrC(cx, barY + barH + 34, stage, 1, BLACK);
   refresh();
 }
 
 // ─── Settings screen ──────────────────────────────────────────────────────────────────────
 void showSettings(int cursor) {
   clearWhite();
-  drawStr(16, 14, "settings", 1, BLACK);
-  hline(16, 28, W-32, BLACK);
+  drawTitle("settings");
 
-  const int y0 = 32, step = 24, boxH = 20;
+  const int y0 = 34, step = 23, boxH = 20;
 
   for (int row = 0; row < SETTINGS_COUNT; row++) {
     bool active = (row == cursor);
@@ -821,8 +610,7 @@ void showSettings(int cursor) {
 // pairing).  The cursor only moves between the pair rows plus a Done row.
 void showPhoneMenu(int cursor) {
   clearWhite();
-  drawStr(16, 14, "phone", 1, BLACK);
-  hline(16, 28, W-32, BLACK);
+  drawTitle("phone");
 
   phonelink::LinkState ls = phonelink::getState();
 
@@ -832,17 +620,17 @@ void showPhoneMenu(int cursor) {
   if (a0) fillRoundRect(16, y0, 168, 30, 6, BLACK);
   else    strokeRoundRect(16, y0, 168, 30, 6, 1, BLACK);
   uint8_t c0 = a0 ? WHITE : BLACK;
-  drawStr(28, y0 + 10, ls.bonded ? "Re-pair" : "Pair", 1, c0);
+  drawStrInBox(16, y0, 168, 30, ls.bonded ? "Re-pair" : "Pair", 1, c0);
 
   // Status line
-  drawStr(18, 78, "status", 1, BLACK);
+  drawStr(18, 74, "status", 1, BLACK);
   drawStrFit(18, 92, 164, phonelink::statusLine().c_str(), 1, BLACK);
 
   // Pairing passkey (large) while pairing
   if (ls.passkey) {
     char pk[16]; snprintf(pk, sizeof(pk), "passkey %06u", (unsigned)ls.passkey);
     drawStr(18, 112, "enter on phone", 1, BLACK);
-    drawStrFit(18, 126, 164, pk, 1, BLACK);
+    drawStrFit(18, 128, 164, pk, 1, BLACK);
   } else {
     char b[40];
     snprintf(b, sizeof(b), "%d pending", ls.pending);
@@ -851,31 +639,30 @@ void showPhoneMenu(int cursor) {
 
   // Row 1: Unpair
   bool a1 = (cursor == 1);
-  int y1 = 150;
-  if (a1) fillRoundRect(16, y1, 168, 28, 6, BLACK);
-  else    strokeRoundRect(16, y1, 168, 28, 6, 1, BLACK);
+  int y1 = 146;
+  if (a1) fillRoundRect(16, y1, 168, 22, 6, BLACK);
+  else    strokeRoundRect(16, y1, 168, 22, 6, 1, BLACK);
   uint8_t c1 = a1 ? WHITE : BLACK;
-  drawStr(28, y1 + 9, "Unpair", 1, c1);
+  drawStrInBox(16, y1, 168, 22, "Unpair", 1, c1);
 
   // Row 2: Done
   bool a2 = (cursor == 2);
-  int y2 = 178;
-  if (a2) fillRoundRect(16, y2, 168, 20, 6, BLACK);
-  else    strokeRoundRect(16, y2, 168, 20, 6, 1, BLACK);
+  int y2 = 172;
+  if (a2) fillRoundRect(16, y2, 168, 22, 6, BLACK);
+  else    strokeRoundRect(16, y2, 168, 22, 6, 1, BLACK);
   uint8_t c2 = a2 ? WHITE : BLACK;
-  drawStrC(W/2, y2 + 13, "Done", 1, c2);
+  drawStrInBox(16, y2, 168, 22, "Done", 1, c2);
 
   refresh();
 }
 
 void showDeviceInfo() {
   clearWhite();
-  drawStr(16, 14, "device", 1, BLACK);
-  hline(16, 32, W-32, BLACK);
+  drawTitle("device");
   drawStr(18, 50, "firmware", 1, BLACK);
   drawStrFit(18, 68, 160, FIRMWARE_VERSION, 1, BLACK);
   drawStr(18, 94, "board", 1, BLACK);
-  drawStrFit(18, 112, 160, "ESP32-S3 ePaper 1.54", 1, BLACK);
+  drawStrFit(18, 112, 160, "ESP32-S3 e-paper", 1, BLACK);
   char b[24]; snprintf(b, sizeof(b), "%d notes", (int)noteIndex.size());
   drawStr(18, 138, b, 1, BLACK);
   drawStr(18, 160, amarSoundIsEnabled() ? "sounds on" : "sounds off", 1, BLACK);
@@ -895,8 +682,7 @@ void showDeviceInfo() {
 //
 void showResetMenu(int cursor) {
   clearWhite();
-  drawStr(16, 14, "reset", 1, BLACK);
-  hline(16, 26, W-32, BLACK);
+  drawTitle("reset");
 
   const int pillW = 82, pillH = 34, gap = 8;
   const int col0x = 10,  col1x = col0x + pillW + gap;
@@ -948,7 +734,7 @@ void showResetConfirm() {
 
 void showResetDone() {
   clearWhite();
-  drawCheckSmall(100, 70, BLACK);
+  iconCheck(100, 72);
   drawStrC(100, 110, "reset done", 1, BLACK);
   drawStrC(100, 132, "restarting", 1, BLACK);
   forceFullRefresh();
@@ -966,8 +752,8 @@ void showDeleteAllConfirm(int count, int cursor) {
   for (int i = 0; i < 2; i++) {
     bool active = (i == cursor);
     int y = y0 + i * step;
-    if (active) fillRoundRect(20, y, 160, boxH, 8, BLACK);
-    else        strokeRoundRect(20, y, 160, boxH, 8, 1, BLACK);
+    if (active) fillRoundRect(12, y, 176, boxH, 8, BLACK);
+    else        strokeRoundRect(12, y, 176, boxH, 8, 1, BLACK);
     drawStrC(W/2, y + 8, opts[i], 1, active ? WHITE : BLACK);
   }
 
@@ -981,7 +767,7 @@ void showDeleteAllConfirm(int count, int cursor) {
 
 void showDeleteAllDone(bool alsoVault) {
   clearWhite();
-  drawCheckSmall(100, 70, BLACK);
+  iconCheck(100, 72);
   drawStrC(100, 110, "all erased", 1, BLACK);
   if (alsoVault) drawStrC(100, 132, "github on sync", 1, BLACK);
   forceFullRefresh();
@@ -990,10 +776,10 @@ void showDeleteAllDone(bool alsoVault) {
 void showUsbMsc() {
   clearWhite();
   drawHeader("USB Storage", nullptr);
-  iconUsbDrive(100, 82);
-  drawStrC(100, 126, "Connected", 1, BLACK);
-  drawStrC(100, 146, "safely eject before", 1, BLACK);
-  drawStrC(100, 162, "exiting", 1, BLACK);
+  drawIcon(ICON_DRIVE_48, 100, 76, BLACK);
+  drawStrC(100, 114, "Connected", 1, BLACK);
+  drawStrC(100, 138, "safely eject before", 1, BLACK);
+  drawStrC(100, 155, "exiting", 1, BLACK);
   hline(0, 179, W, BLACK);
   fillRect(0, 180, W, 20, WHITE);
   drawStr(8, 186, "hold rec to exit", 1, BLACK);
@@ -1002,10 +788,9 @@ void showUsbMsc() {
 
 void showTamagotchi() {
   clearWhite();
-  drawStr(16, 14, "pixi cat", 1, BLACK);
-  hline(16, 26, W-32, BLACK);
-  iconCatFace(100, 88, BLACK);
-  drawStrC(100, 118, "coming soon", 1, BLACK);
+  drawTitle("pixi cat");
+  drawIcon(ICON_CAT_48, 100, 84, BLACK);
+  drawStrC(100, 120, "coming soon", 1, BLACK);
   refresh();
 }
 

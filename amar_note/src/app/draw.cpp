@@ -14,7 +14,7 @@
 #define W 200
 #define H 200
 
-inline void px(int x, int y, uint8_t c) {
+void px(int x, int y, uint8_t c) {
   if ((unsigned)x >= W || (unsigned)y >= H) return;
   uint8_t* buf = display->getBuffer();
   int      idx = y * BPR + (x >> 3);

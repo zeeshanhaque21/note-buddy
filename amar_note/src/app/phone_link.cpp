@@ -1,4 +1,4 @@
-// Amar Note phone link (BLE + Wi-Fi HTTP), protocol v1.
+// Note Buddy phone link (BLE + Wi-Fi HTTP), protocol v1.
 // Spec: docs/PHONE_LINK_PROTOCOL.md.
 //
 // Layout:
@@ -942,7 +942,7 @@ void begin() {
            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
   s_macStr = macStr;
   snprintf(s_macSuffix, sizeof(s_macSuffix), "%02X%02X", mac[4], mac[5]);
-  s_name = String("AmarNote-") + s_macSuffix;
+  s_name = String("NoteBuddy-") + s_macSuffix;
 
   Serial.printf("[phone] name=%s mac=%s bonded=%d\n",
                 s_name.c_str(), s_macStr.c_str(), (int)s_bonded);
@@ -988,7 +988,7 @@ void loop() {
     if (s_httpUp) {
       if (s_mdnsStarted) { MDNS.end(); }
       MDNS.begin(s_name.c_str());
-      MDNS.addService("amarnote", "tcp", 80);
+      MDNS.addService("amarnote", "tcp", 80);  // protocol id, kept across the rename
       s_mdnsStarted = true;
     }
     Serial.printf("[phone] wifi up ip=%s\n", s_ip.c_str());
