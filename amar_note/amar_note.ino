@@ -47,6 +47,7 @@ extern "C" {
 #include "src/app/usb_msc.h"
 #include "src/app/touch.h"
 #include "src/app/pet.h"
+#include "src/app/phone_link.h"
 
 // All pin, timing, path and threshold constants live in config.h.
 
@@ -54,7 +55,7 @@ extern "C" {
 const char* DEFAULT_TAGS[]    = { "Note", "Work", "Idea", "Buy", "Private" };
 const char* MENU_ITEMS[]      = { "Notes", "Tags", "Sync", "Settings", "USB Drive", "Tamagotchi" };
 // Rows: Sounds | Transfer | Device | Idle Rec | Min Rec | Reset
-const char* SETTINGS_ITEMS[]  = { "Sounds", "Transfer", "Device", "idle rec", "min rec", "Reset" };
+const char* SETTINGS_ITEMS[]  = { "Sounds", "Transfer", "Device", "Phone", "idle rec", "min rec", "Reset" };
 
 // ─── Global variable definitions ──────────────────────────────────────────────────────────────────────
 board_power_bsp_t      board(EPD_PWR_PIN, Audio_PWR_PIN, VBAT_PWR_PIN);
@@ -67,6 +68,7 @@ int      listCursor     = 0;
 int      tagCursor      = 2;
 int      menuCursor     = 0;
 int      settingsCursor = 0;
+int      phoneMenuCursor = 0;
 int      eraseAllCursor = 0;
 int      resetMenuCursor = 0;
 int      activeFilter   = -1;
@@ -134,6 +136,9 @@ void startRecordFlow() {
 
   state = STATE_SAVED;
   showSaved(lastRecNum);
+  // Let the phone know a fresh note is waiting: advertise for 5 minutes and
+  // notify Status.  Non-blocking; do not delay the tag screen for it.
+  phonelink::notifyNoteSaved();
   delay(900);
 
   tagCursor = min(2, max(tagCount - 1, 0));
@@ -306,6 +311,8 @@ void setup() {
   loadIndex();
   Serial.printf("[SD] %d notes\n", (int)noteIndex.size());
 
+  phonelink::begin();
+
   if (wakeToMenuRequested) {
     menuCursor = 0;
     state = STATE_MENU;
@@ -318,6 +325,9 @@ void setup() {
 }
 
 // ─── Serial provisioning ────────────────────────────────────────────────────────────────────────────────
+#ifdef PHONE_LINK_INSECURE_TEST
+static void synthTestNote();   // defined below; test builds only
+#endif
 void handleSerialConfig() {
   static String line;
   static String pendingSsid;
@@ -371,12 +381,73 @@ void handleSerialConfig() {
     } else if (line == "RESET") {
       cfg::factoryReset();
       Serial.println("[cfg] factory reset done");
+#ifdef PHONE_LINK_INSECURE_TEST
+    } else if (line == "testnote") {
+      synthTestNote();
+#endif
     } else {
+#ifdef PHONE_LINK_INSECURE_TEST
+      Serial.println("[cfg] cmds: SSID= PASS= KEY= GHREPO= GHBRANCH= GHDIR= GHTOKEN= GHON GHOFF SHOW RESET testnote");
+#else
       Serial.println("[cfg] cmds: SSID= PASS= KEY= GHREPO= GHBRANCH= GHDIR= GHTOKEN= GHON GHOFF SHOW RESET");
+#endif
     }
     line = "";
   }
 }
+
+// ─── Test-note synthesis (PHONE_LINK_INSECURE_TEST only) ──────────────────────────────────────
+// Creates a 10 s 440 Hz mono s16 16 kHz WAV as a normal note through the real
+// save path (same filename, meta and index writes the recorder uses), so the
+// phone-link list/download/ack/delete flow can be tested with no button press.
+#ifdef PHONE_LINK_INSECURE_TEST
+static void synthTestNote() {
+  int num = nextNoteNumber();
+  char path[64];
+  snprintf(path, sizeof(path), "%s/note_%03d.wav", NOTES_DIR, num);
+
+  File f = SD_MMC.open(path, FILE_WRITE);
+  if (!f) { Serial.println("[testnote] open failed"); return; }
+
+  const uint32_t sr        = SAMPLE_RATE;
+  const uint32_t seconds   = 10;
+  const uint32_t samples   = sr * seconds;
+  const uint32_t dataBytes = samples * 2;
+
+  uint8_t hdr[44];
+  uint32_t byteRate = sr * 1 * 2;
+  uint32_t chunkSize = 36 + dataBytes;
+  memcpy(hdr, "RIFF", 4);  memcpy(hdr + 4, &chunkSize, 4);
+  memcpy(hdr + 8, "WAVEfmt ", 8);
+  uint32_t sub1 = 16; uint16_t pcm = 1, ch = 1, bps = 16;
+  memcpy(hdr + 16, &sub1, 4);
+  memcpy(hdr + 20, &pcm, 2); memcpy(hdr + 22, &ch, 2);
+  memcpy(hdr + 24, &sr, 4);  memcpy(hdr + 28, &byteRate, 4);
+  uint16_t blockAlign = 2; memcpy(hdr + 32, &blockAlign, 2); memcpy(hdr + 34, &bps, 2);
+  memcpy(hdr + 36, "data", 4); memcpy(hdr + 40, &dataBytes, 4);
+  f.write(hdr, 44);
+
+  int16_t buf[512];
+  uint32_t written = 0;
+  while (written < samples) {
+    uint32_t n = (samples - written > 512) ? 512 : (samples - written);
+    for (uint32_t i = 0; i < n; i++) {
+      double t = (double)(written + i) / (double)sr;
+      buf[i] = (int16_t)(sin(2.0 * M_PI * 440.0 * t) * 12000.0);
+    }
+    f.write((uint8_t*)buf, n * 2);
+    written += n;
+  }
+  f.close();
+
+  writeNoteMeta(num, DEFAULT_TAGS[0]);
+  addToIndex(num, DEFAULT_TAGS[0], false);
+  lastRecNum = num;
+  phonelink::notifyNoteSaved();
+  Serial.printf("[testnote] wrote %s (%u bytes, 10s 440Hz)\n",
+                path, (unsigned)(44 + dataBytes));
+}
+#endif  // PHONE_LINK_INSECURE_TEST
 
 // ─── Min-rec cycle helper ────────────────────────────────────────────────────────────────────────────
 // Cycles: off(0) -> 1s -> 2s -> 3s -> 5s -> off
@@ -448,10 +519,10 @@ static bool handleTouch() {
   }
 
   if (state == STATE_SETTINGS) {
-    // 6 rows at y0=36, step=28, h=24
-    const int rowY[6] = { 36, 64, 92, 120, 148, 176 };
+    // 7 rows at y0=32, step=24, h=20
+    const int rowY[7] = { 32, 56, 80, 104, 128, 152, 176 };
     for (int i = 0; i < SETTINGS_COUNT; i++) {
-      if (touchHitTest(tx, ty, 16, rowY[i], 168, 24)) {
+      if (touchHitTest(tx, ty, 16, rowY[i], 168, 20)) {
         soundSelect();
         settingsCursor = i;
         if (i == 0) {
@@ -463,9 +534,13 @@ static bool handleTouch() {
           state = STATE_DEVICE_INFO;
           showDeviceInfo();
         } else if (i == 3) {
+          phoneMenuCursor = 0;
+          state = STATE_PHONE_MENU;
+          showPhoneMenu(phoneMenuCursor);
+        } else if (i == 4) {
           cfg::setIdleTouchRecord(!cfg::idleTouchRecord());
           showSettings(settingsCursor);
-        } else if (i == 4) {
+        } else if (i == 5) {
           cycleMinRecSecs();
           showSettings(settingsCursor);
         } else {
@@ -476,7 +551,7 @@ static bool handleTouch() {
         return true;
       }
     }
-    if (ty >= 180) {
+    if (ty >= 192) {
       soundBack();
       state = STATE_MENU;
       showMenu(menuCursor);
@@ -726,6 +801,29 @@ static bool handleTouch() {
     return true;
   }
 
+  if (state == STATE_PHONE_MENU) {
+    // Rows: 0 Pair (36-66), 1 Unpair (150-178), 2 Done (178-198)
+    if (touchHitTest(tx, ty, 16, 36, 168, 30)) {
+      soundSelect();
+      phonelink::enterPairingMode();
+      showPhoneMenu(phoneMenuCursor);
+      return true;
+    }
+    if (touchHitTest(tx, ty, 16, 150, 168, 28)) {
+      soundDelete();
+      phonelink::unpair();
+      showPhoneMenu(phoneMenuCursor);
+      return true;
+    }
+    if (ty >= 178) {
+      soundBack();
+      state = STATE_SETTINGS;
+      showSettings(settingsCursor);
+      return true;
+    }
+    return false;
+  }
+
   if (state == STATE_DEVICE_INFO) {
     soundBack();
     state = STATE_SETTINGS;
@@ -754,6 +852,7 @@ static bool handleTouch() {
 void loop() {
   handleSerialConfig();
   serviceDisplay();
+  phonelink::loop();
 
   // STATE_TAMAGOTCHI is dispatched first so petLoop() gets its own
   // pollButton() calls before the shared ones below consume the events.
@@ -840,16 +939,40 @@ void loop() {
       } else if (settingsCursor == 2) {
         state = STATE_DEVICE_INFO; showDeviceInfo();
       } else if (settingsCursor == 3) {
+        phoneMenuCursor = 0; state = STATE_PHONE_MENU; showPhoneMenu(phoneMenuCursor);
+      } else if (settingsCursor == 4) {
         cfg::setIdleTouchRecord(!cfg::idleTouchRecord());
         showSettings(settingsCursor);
-      } else if (settingsCursor == 4) {
+      } else if (settingsCursor == 5) {
         cycleMinRecSecs();
         showSettings(settingsCursor);
       } else {
-        // row 5: reset
+        // row 6: reset
         resetMenuCursor = 0;
         state = STATE_RESET_MENU;
         showResetMenu(resetMenuCursor);
+      }
+    }
+    return;
+  }
+
+  if (state == STATE_PHONE_MENU) {
+    if (pwrEv == EV_SINGLE) {
+      phoneMenuCursor = (phoneMenuCursor + 1) % 3;
+      showPhoneMenu(phoneMenuCursor);
+    }
+    if (recEv == EV_LONG || pwrEv == EV_LONG) {
+      state = STATE_SETTINGS; showSettings(settingsCursor);
+    }
+    if (recEv == EV_SINGLE) {
+      if (phoneMenuCursor == 0) {
+        phonelink::enterPairingMode();
+        showPhoneMenu(phoneMenuCursor);
+      } else if (phoneMenuCursor == 1) {
+        phonelink::unpair();
+        showPhoneMenu(phoneMenuCursor);
+      } else {
+        state = STATE_SETTINGS; showSettings(settingsCursor);
       }
     }
     return;

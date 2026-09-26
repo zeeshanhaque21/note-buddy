@@ -107,12 +107,12 @@
 // and corresponding input handler in amar_note.ino.
 //
 // Rows (0-based):
-//   0 Sounds | 1 Transfer | 2 Device | 3 Idle Rec | 4 Min Rec | 5 Reset
+//   0 Sounds | 1 Transfer | 2 Device | 3 Phone | 4 Idle Rec | 5 Min Rec | 6 Reset
 //
-#define SETTINGS_COUNT  6
+#define SETTINGS_COUNT  7
 
 /* Firmware version — bump here only; FW_VERSION is an alias for back-compat */
-#define FIRMWARE_VERSION  "v1.5.1"
+#define FIRMWARE_VERSION  "v1.6.0"
 #define FW_VERSION        FIRMWARE_VERSION
 
 /* OTA update source — GitHub releases for this repo */
