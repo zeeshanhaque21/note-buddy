@@ -45,6 +45,7 @@
 #define PL_ADV_INTERVAL   160          // 100 ms  (0.625 ms units)
 #define PL_PAIRING_MS     (3UL * 60UL * 1000UL)   // pairing mode lasts 3 minutes
 #define PL_RECORD_ADV_MS  (5UL * 60UL * 1000UL)   // advertise 5 min after a save
+#define PL_WAKE_ADV_MS    ULTRA_SLEEP_MS           // advertise from wake until idle sleep
 #define PL_WIFI_IDLE_MS   (90UL * 1000UL)         // HTTP idle shutdown
 #define PL_WIFI_CONNECT_MS 20000UL                // "wifi" op connect timeout
 
@@ -949,6 +950,9 @@ void begin() {
   // First boot with no bond: pair automatically (spec: "automatically on first
   // boot when no bond exists"), for the standard 3-minute window.
   if (!s_bonded) enterPairingMode();
+  // Any wake (button press, reset) makes the device reachable until it sleeps
+  // again, so a paired phone's "Sync now" works after the user taps a button.
+  else s_advUntil = millis() + PL_WAKE_ADV_MS;
   updateAdvertising();
 
   // No valid RTC time (never set, or the battery ran flat): bring Wi-Fi up once
