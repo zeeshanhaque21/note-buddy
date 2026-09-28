@@ -2,7 +2,7 @@
 // Spec: docs/PHONE_LINK_PROTOCOL.md.
 //
 // Layout:
-//   * bearer token + bond bookkeeping in NVS (namespace "amar")
+//   * bearer token + bond bookkeeping in NVS (namespace "notebuddy")
 //   * BLE GATT server (NimBLE-Arduino 2.x) started lazily, only while needed
 //   * Wi-Fi STA + WebServer on :80 for bulk note transfer, 90 s idle shutdown
 //
@@ -51,7 +51,7 @@
 
 // ─── NVS ────────────────────────────────────────────────────────────────────
 static Preferences plPrefs;
-static const char* PL_NS       = "amar";
+static const char* PL_NS       = "notebuddy";
 static const char* PL_KEY_TOKEN = "pltoken";    // 64 hex chars
 static const char* PL_KEY_BOND  = "plbonded";   // 0/1 cached bond flag
 
@@ -992,7 +992,7 @@ void loop() {
     if (s_httpUp) {
       if (s_mdnsStarted) { MDNS.end(); }
       MDNS.begin(s_name.c_str());
-      MDNS.addService("amarnote", "tcp", 80);  // protocol id, kept across the rename
+      MDNS.addService("notebuddy", "tcp", 80);  // protocol id, kept across the rename
       s_mdnsStarted = true;
     }
     Serial.printf("[phone] wifi up ip=%s\n", s_ip.c_str());

@@ -1,4 +1,4 @@
-// Host copy of amar_note/globals.h minus the ESP32-only servers and board power handles.
+// Host copy of note_buddy/globals.h minus the ESP32-only servers and board power handles.
 #pragma once
 #include <vector>
 #include "types.h"

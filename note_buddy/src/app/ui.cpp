@@ -576,7 +576,7 @@ void showSettings(int cursor) {
     switch (row) {
       case 0:
         drawStr(28, y + 5, "sounds", 1, col);
-        drawStr(W - 70, y + 5, amarSoundIsEnabled() ? "on" : "off", 1, col);
+        drawStr(W - 70, y + 5, noteBuddySoundIsEnabled() ? "on" : "off", 1, col);
         break;
       case 1:
         drawStr(28, y + 5, "transfer", 1, col);
@@ -670,7 +670,7 @@ void showDeviceInfo() {
   drawStrFit(18, 112, 160, "ESP32-S3 e-paper", 1, BLACK);
   char b[24]; snprintf(b, sizeof(b), "%d notes", (int)noteIndex.size());
   drawStr(18, 138, b, 1, BLACK);
-  drawStr(18, 160, amarSoundIsEnabled() ? "sounds on" : "sounds off", 1, BLACK);
+  drawStr(18, 160, noteBuddySoundIsEnabled() ? "sounds on" : "sounds off", 1, BLACK);
   drawStr(18, 178, rtcUtcIso().length() ? "rtc set" : "rtc not set", 1, BLACK);
   refresh();
 }

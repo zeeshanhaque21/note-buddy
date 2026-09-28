@@ -227,7 +227,7 @@ void petRedraw() {
   else                     petDrawMain();
 }
 
-// ─── Touch entry points (called from handleTouch in amar_note.ino) ───────────
+// ─── Touch entry points (called from handleTouch in note_buddy.ino) ───────────
 // Tap one of the 4 action pills by index (0=Feed, 1=Play, 2=Pet, 3=Stats).
 void petTouchAction(int sel) {
   if (petView == PV_ACTION) return;   // ignore taps during pose animation

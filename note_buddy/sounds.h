@@ -14,21 +14,21 @@ extern "C" {
 
 // Global sound switch — defined in sounds.cpp, extern here so all
 // translation units share a single instance (avoids ODR/static-copy bug).
-extern bool amarSoundEnabled;
+extern bool noteBuddySoundEnabled;
 
-inline void amarSoundSetEnabled(bool enabled) {
-  amarSoundEnabled = enabled;
+inline void noteBuddySoundSetEnabled(bool enabled) {
+  noteBuddySoundEnabled = enabled;
   if (!enabled) {
     audio_playback_set_vol(0);
   }
 }
 
-inline bool amarSoundIsEnabled() {
-  return amarSoundEnabled;
+inline bool noteBuddySoundIsEnabled() {
+  return noteBuddySoundEnabled;
 }
 
 inline void soundEnable() {
-  if (!amarSoundEnabled) return;
+  if (!noteBuddySoundEnabled) return;
   audio_playback_set_vol(75);
 }
 
@@ -38,7 +38,7 @@ inline void soundDisable() {
 }
 
 inline void playToneUI(float freq, int durationMs, float volume) {
-  if (!amarSoundEnabled) return;
+  if (!noteBuddySoundEnabled) return;
 
   const int sampleRate = SAMPLE_RATE;
   const int channels = 2;
@@ -75,28 +75,28 @@ inline void playToneUI(float freq, int durationMs, float volume) {
 }
 
 inline void soundNext() {
-  if (!amarSoundEnabled) return;
+  if (!noteBuddySoundEnabled) return;
   soundEnable();
   playToneUI(1100.0f, 10, 0.11f);
   soundDisable();
 }
 
 inline void soundSelect() {
-  if (!amarSoundEnabled) return;
+  if (!noteBuddySoundEnabled) return;
   soundEnable();
   playToneUI(1450.0f, 14, 0.13f);
   soundDisable();
 }
 
 inline void soundBack() {
-  if (!amarSoundEnabled) return;
+  if (!noteBuddySoundEnabled) return;
   soundEnable();
   playToneUI(650.0f, 18, 0.10f);
   soundDisable();
 }
 
 inline void soundRecordingStart() {
-  if (!amarSoundEnabled) return;
+  if (!noteBuddySoundEnabled) return;
   soundEnable();
   // Short upward tactile cue before recording starts.
   playToneUI(760.0f, 18, 0.12f);
@@ -106,7 +106,7 @@ inline void soundRecordingStart() {
 }
 
 inline void soundSaved() {
-  if (!amarSoundEnabled) return;
+  if (!noteBuddySoundEnabled) return;
   soundEnable();
   playToneUI(1040.0f, 45, 0.11f);
   delay(18);
@@ -115,7 +115,7 @@ inline void soundSaved() {
 }
 
 inline void soundSuccess() {
-  if (!amarSoundEnabled) return;
+  if (!noteBuddySoundEnabled) return;
   soundEnable();
   playToneUI(880.0f, 35, 0.10f);
   delay(12);
@@ -126,7 +126,7 @@ inline void soundSuccess() {
 }
 
 inline void soundDelete() {
-  if (!amarSoundEnabled) return;
+  if (!noteBuddySoundEnabled) return;
   soundEnable();
   playToneUI(520.0f, 30, 0.11f);
   delay(10);

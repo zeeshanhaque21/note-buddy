@@ -2,14 +2,14 @@
 // ESP-IDF dependency, so it builds and runs on the Mac:
 //
 //   cc -std=c++17 -Wall -Wextra -o /tmp/wavrepair \
-//      firmware/amar-note/tools/wav_header_test.cpp && /tmp/wavrepair
+//      firmware/note-buddy/tools/wav_header_test.cpp && /tmp/wavrepair
 //
 // It exercises the pure repair logic; wavrepair_file.c does the same on a real
 // file, which is what proves the truncated-WAV case end to end.
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
-#include "../amar_note/src/app/wav_header.h"
+#include "../note_buddy/src/app/wav_header.h"
 
 static int fails = 0, ran = 0;
 #define CHECK(cond, ...) do { ran++; if (!(cond)) { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)

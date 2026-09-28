@@ -3,11 +3,11 @@
 // repair end to end; the result is verifiable with Python's `wave` module.
 //
 //   cc -std=c11 -Wall -Wextra -o /tmp/wavrepair_file \
-//      firmware/amar-note/tools/wavrepair_file.c && /tmp/wavrepair_file f.wav
+//      firmware/note-buddy/tools/wavrepair_file.c && /tmp/wavrepair_file f.wav
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
-#include "../amar_note/src/app/wav_header.h"
+#include "../note_buddy/src/app/wav_header.h"
 
 int main(int argc, char** argv) {
   if (argc < 2) { fprintf(stderr, "usage: %s file.wav\n", argv[0]); return 2; }

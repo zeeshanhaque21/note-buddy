@@ -5,7 +5,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
-src="$repo/amar_note"
+src="$repo/note_buddy"
 gfx="${ADAFRUIT_GFX:-$HOME/Documents/Arduino/libraries/Adafruit_GFX_Library}"
 out="$(mkdir -p "${1:-$repo/build/screens}" && cd "${1:-$repo/build/screens}" && pwd)"
 tree="$repo/build/screen-sim"

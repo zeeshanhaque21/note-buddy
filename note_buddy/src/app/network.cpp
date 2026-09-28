@@ -57,7 +57,7 @@ static bool transcribeOnce(const String& wavPath, int noteNum) {
     return false;
   }
 
-  String bnd = "----AmarBoundary";
+  String bnd = "----NoteBuddyBoundary";
   String pre = "--" + bnd + "\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n" + String(model) + "\r\n"
                "--" + bnd + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"note.wav\"\r\nContent-Type: audio/wav\r\n\r\n";
   String post = "\r\n--" + bnd + "--\r\n";
@@ -936,7 +936,7 @@ void handleOtaPage() {
           "and reboots into it &mdash; rolling back automatically if it fails to boot.</p>";
   html += "<form action='/ota/run' method='post'>";
   html += "<div class='form-section'><label class='form-label'>Firmware URL</label>";
-  html += "<input type='url' name='url' placeholder='https://host/amar-note.bin' value='" + htmlEscape(prefillUrl) + "'></div>";
+  html += "<input type='url' name='url' placeholder='https://host/note-buddy.bin' value='" + htmlEscape(prefillUrl) + "'></div>";
   // Hidden field carries the true binary size for accurate progress reporting
   html += "<input type='hidden' name='sz' value='" + prefillSz + "'>";
   html += "<button type='submit' class='btn primary'>Flash firmware</button>";

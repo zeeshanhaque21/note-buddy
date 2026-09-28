@@ -43,6 +43,7 @@ extern "C" {
 #include "src/app/sleep.h"
 #include "src/app/record.h"
 #include "src/app/config_store.h"
+#include "src/app/nvs_migrate.h"
 #include "src/app/obsidian.h"
 #include "src/app/usb_msc.h"
 #include "src/app/touch.h"
@@ -115,10 +116,10 @@ void startRecordFlow() {
   state = STATE_RECORDING;
   showRecording();
 
-  amarSoundSetEnabled(false);
+  noteBuddySoundSetEnabled(false);
   g_stopRecording = false;
   bool recOk = record();
-  amarSoundSetEnabled(true);
+  noteBuddySoundSetEnabled(true);
 
   if (!recOk) {
     if (g_lastRecTooShort) {
@@ -265,6 +266,10 @@ void setup() {
 
   Serial.begin(115200);
   delay(300);
+
+  // One-time rename migration: settings written under the old namespace must
+  // follow the device, or it comes up with no Wi-Fi, no keys and no phone bond.
+  migrateNvsNamespace("amar", NVS_NAMESPACE);
 
   cfg::begin();
 
@@ -561,7 +566,7 @@ static bool handleTouch() {
         soundSelect();
         settingsCursor = i;
         if (i == 0) {
-          amarSoundSetEnabled(!amarSoundIsEnabled());
+          noteBuddySoundSetEnabled(!noteBuddySoundIsEnabled());
           showSettings(settingsCursor);
         } else if (i == 1) {
           startTransferMode();
@@ -971,7 +976,7 @@ void loop() {
     }
     if (recEv == EV_SINGLE) {
       if (settingsCursor == 0) {
-        amarSoundSetEnabled(!amarSoundIsEnabled());
+        noteBuddySoundSetEnabled(!noteBuddySoundIsEnabled());
         showSettings(settingsCursor);
       } else if (settingsCursor == 1) {
         startTransferMode();

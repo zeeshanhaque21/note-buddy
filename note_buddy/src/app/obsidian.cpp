@@ -124,7 +124,7 @@ static String transcribeWav(const char* wavPath) {
   // Build multipart body directly onto the wire to avoid double-buffering the
   // audio in heap (old approach malloc'd the file twice simultaneously).
   // We build header + footer as small strings, then stream the file body.
-  String boundary = "----AmarBoundary7e2a4f";
+  String boundary = "----NoteBuddyBoundary7e2a4f";
   String partHead =
       "--" + boundary + "\r\n"
       "Content-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\n"
@@ -360,7 +360,7 @@ static String buildNoteMarkdown(int num, const String& uid,
   if (createdUtc.length()) md += "date: " + createdUtc + "\n";
   md += "id: " + String(num) + "\n";
   md += "uid: " + uid + "\n";
-  md += "source: amar-note\n";
+  md += "source: note-buddy\n";
 
   String list = "";
   std::vector<String> all; all.push_back(userTag);

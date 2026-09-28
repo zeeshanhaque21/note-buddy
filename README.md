@@ -64,7 +64,7 @@ Credit where it's due — the original firmware already provided: voice **record
 | 🔌 **Correct hardware pins** | 🔁 Changed | All EPD SPI, I2C, power-control, and button pins corrected to the official Waveshare ESP32-S3-ePaper-1.54 / Touch-ePaper-1.54 definitions. |
 | 📡 **HTTPS chunked read fix** | 🔁 Changed | HTTP client reads in 512-byte chunks instead of single bytes — eliminates timeout drops on slow connections. |
 | 🏷️ **Dirty-tag MOC rebuild** | 🔁 Changed | Tag index (`_MOC`) files are only rewritten when their tag set actually changes, not on every sync. |
-| 🗄️ **NVS namespace** | 🔁 Changed | NVS partition namespace renamed `forrest` → `amar`. ⚠️ Existing devices need a flash-erase on first install of this firmware. |
+| 🗄️ **NVS namespace** | 🔁 Changed | NVS partition namespace renamed `forrest` → `notebuddy`. ⚠️ Existing devices need a flash-erase on first install of this firmware. |
 | 💾 **USB Mass Storage** | ➕ New | Menu item **"USB Drive"** mounts the SD card as a USB MSC drive on any host computer — browse, copy, or delete files directly. Hold REC to exit MSC mode; the SD remounts and the note index reloads automatically. Requires ESP32 Arduino core ≥ 2.0. |
 | 🕒 **Portable UTC epoch conversion** | 🔁 Changed | `utcTmToEpoch()` now uses a portable `mktime()` emulation (TZ save/restore) instead of `timegm()`, which is not available in the ESP32 Arduino/ESP-IDF toolchain. |
 | 🔄 **Fully functional OTA updates** | 🔁 Fixed | OTA was wired to `HTTPUpdate` (no GitHub auth, blocking loop). Replaced with a hand-rolled `otaDownloadAndFlash()` that handles GitHub auth + CDN redirect + `Update.h` flashing, runs in a FreeRTOS task so the web server stays live, and drives a real-time progress bar on both the device e-paper screen and the browser. |
@@ -153,13 +153,13 @@ The printable enclosure is the original creator's hardware design — download f
 ```
 Set up my environment to build this Note Buddy ESP32-S3 firmware. Install arduino-cli if missing,
 install the esp32 board core version 3.2.0, and install the "Adafruit GFX Library" and "ArduinoJson"
-libraries. Then compile the sketch in ./amar_note for an ESP32-S3 N8R8 board using these options:
+libraries. Then compile the sketch in ./note_buddy for an ESP32-S3 N8R8 board using these options:
 PSRAM=opi, PartitionScheme=custom, CDCOnBoot=cdc, FlashSize=8M. Report any errors.
 ```
 
 **2. Flash it:**
 ```
-Flash the Note Buddy firmware in ./amar_note to my connected ESP32-S3 device. Hold the record
+Flash the Note Buddy firmware in ./note_buddy to my connected ESP32-S3 device. Hold the record
 button (BOOT/GPIO0), plug in USB while holding, keep holding until the write finishes.
 Detect the serial port, then run the upload with PSRAM=opi, PartitionScheme=custom,
 CDCOnBoot=cdc, FlashSize=8M. Confirm when hash is verified.
@@ -186,7 +186,7 @@ arduino-cli lib install "Adafruit GFX Library" "ArduinoJson"
 ```bash
 arduino-cli compile \
   -b "esp32:esp32:esp32s3:PSRAM=opi,PartitionScheme=custom,CDCOnBoot=cdc,FlashSize=8M" \
-  ./amar_note
+  ./note_buddy
 ```
 
 **4. Flash:** Hold BOOT button, plug in USB, keep holding:
@@ -194,7 +194,7 @@ arduino-cli compile \
 arduino-cli board list
 arduino-cli compile --upload -p /dev/cu.usbmodemXXXX \
   -b "esp32:esp32:esp32s3:PSRAM=opi,PartitionScheme=custom,CDCOnBoot=cdc,FlashSize=8M" \
-  ./amar_note
+  ./note_buddy
 ```
 
 > **After the first flash you can use OTA** — go to the portal `/ota` page and tap **Check GitHub** to find and install updates without a USB cable.
@@ -357,7 +357,7 @@ Example output:
 ---
 title: "Soho"
 date: 2026-06-22T18:10:00Z
-source: amar-note
+source: note-buddy
 tags: ["Note"]
 event_title: "Soho House"
 event_start: 2026-06-23T19:00
@@ -383,7 +383,7 @@ I'm heading to Soho House tomorrow at seven...
 
 ## ⚙️ Configuration reference
 
-All runtime config lives in NVS (namespace **`amar`**) and is set via the portal — never in code. The actual NVS key strings are listed below (these are what the firmware reads; useful if you ever inspect NVS directly via `esptool` or serial monitor).
+All runtime config lives in NVS (namespace **`notebuddy`**) and is set via the portal — never in code. The actual NVS key strings are listed below (these are what the firmware reads; useful if you ever inspect NVS directly via `esptool` or serial monitor).
 
 ### Wi-Fi
 
@@ -447,6 +447,6 @@ Timezone is set at compile time via `DEVICE_TZ_POSIX` in `config.h`. The default
 - **Notes not syncing** → check that `ghon` is `true` in the portal, and that your PAT has **Contents: Read and write** on the correct repo.
 - **Wrong timestamps on notes** → update `DEVICE_TZ_POSIX` in `config.h` to match your timezone and reflash.
 - **Enrichment silently skipped** → confirm the correct API key is set for your chosen `enrichprov`. Check the serial monitor — the firmware logs which provider it is trying and why it skipped.
-- **NVS namespace mismatch after upgrading from Forrest Note** → the namespace changed from `forrest` to `amar`. Do a full flash-erase (`esptool.py erase_flash`) before flashing Note Buddy for the first time, then re-provision via the portal.
+- **NVS namespace mismatch after upgrading from Forrest Note** → the namespace changed from `forrest` to `notebuddy`. Do a full flash-erase (`esptool.py erase_flash`) before flashing Note Buddy for the first time, then re-provision via the portal.
 - **OTA stuck on "Connecting"** → ensure your GitHub token (`ghtok`) is set in the portal — the OTA download requires it to authenticate the release asset. Check the serial monitor for `[OTA]` log lines to see the HTTP status returned.
 - **OTA flash failed** → the device stays on the current firmware automatically. Check the serial monitor for `[OTA] CDN HTTP` and `Update.begin/write/end` error strings. Most common cause is a low-battery condition mid-flash — keep the device plugged in.

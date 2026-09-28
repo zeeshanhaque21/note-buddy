@@ -259,7 +259,7 @@ bool playWavFile(const char* path) {
   audioPlaying = true;
   stopPlayback = false;
 
-  amarSoundSetEnabled(false);
+  noteBuddySoundSetEnabled(false);
 
   // Re-open the codec path after recording. The I2S DMA clock can be in a
   // degraded state after record() exits. audio_play_init() re-opens both
@@ -293,10 +293,10 @@ bool playWavFile(const char* path) {
 
   audio_playback_set_vol(0);
 
-  // amarSoundSetEnabled(true) only flips the flag, does NOT restore the volume
+  // noteBuddySoundSetEnabled(true) only flips the flag, does NOT restore the volume
   // register. Explicitly set vol so UI sounds work immediately after playback.
-  amarSoundSetEnabled(true);
-  if (amarSoundIsEnabled()) audio_playback_set_vol(75);
+  noteBuddySoundSetEnabled(true);
+  if (noteBuddySoundIsEnabled()) audio_playback_set_vol(75);
 
   heap_caps_free(monoBuf);
   heap_caps_free(stereoBuf);

@@ -82,7 +82,7 @@
 #define MAX_TAGS   20
 
 /* NVS (Non-Volatile Storage) namespace — all runtime config keys live here */
-#define NVS_NAMESPACE  "amar"
+#define NVS_NAMESPACE  "notebuddy"
 
 /* SoftAP setup portal SSID — shown when device has no Wi-Fi credentials */
 #define SETUP_SSID     "NoteBuddy-Setup"
@@ -109,7 +109,7 @@
 // Settings menu row count
 // ---------------------------------------------------------------------------
 // Bump this when adding or removing rows from the showSettings() rendering
-// and corresponding input handler in amar_note.ino.
+// and corresponding input handler in note_buddy.ino.
 //
 // Rows (0-based):
 //   0 Sounds | 1 Transfer | 2 Device | 3 Phone | 4 Idle Rec | 5 Min Rec | 6 Reset
@@ -122,7 +122,7 @@
 
 /* OTA update source — GitHub releases for this repo */
 #define OTA_GITHUB_OWNER  "mjpcomp"
-#define OTA_GITHUB_REPO   "amar-note"
+#define OTA_GITHUB_REPO   "note-buddy"
 
 /* ── Nekogotchi (virtual pet) ──────────────────────────────────────────────── */
 /* SD save file */

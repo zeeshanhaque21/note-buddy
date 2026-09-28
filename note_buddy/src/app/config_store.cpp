@@ -6,7 +6,7 @@
 
 namespace {
   Preferences prefs;
-  const char* NS = "amar";
+  const char* NS = "notebuddy";
 
   // secrets.h ships with "...." placeholders; treat all-dots or empty as unset.
   bool isPlaceholder(const char* s) {
