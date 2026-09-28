@@ -9,6 +9,7 @@
 #include "WiFi.h"
 #include "WiFiClientSecure.h"
 #include "SD_MMC.h"
+#include "wav_header.h"
 #include <ArduinoJson.h>
 #include <vector>
 #include "mbedtls/base64.h"
@@ -113,6 +114,12 @@ static String transcribeWav(const char* wavPath) {
   if (!f) { Serial.printf("[stt] cannot open %s\n", wavPath); return ""; }
   size_t fileSize = f.size();
   if (fileSize == 0) { f.close(); return ""; }
+  if (wavTooLongForUpload((unsigned long)fileSize)) {
+    // Over the provider's upload limit: retrying cannot help, so leave the note
+    // pending for the phone and say so instead of burning a long upload.
+    Serial.printf("[stt] %s too long (%u B) - transcribe on phone\n", wavPath, (unsigned)fileSize);
+    f.close(); return "";
+  }
 
   // Build multipart body directly onto the wire to avoid double-buffering the
   // audio in heap (old approach malloc'd the file twice simultaneously).

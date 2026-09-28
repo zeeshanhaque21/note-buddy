@@ -104,6 +104,7 @@ int main() {
     {"20-delete-confirm", [] { showDeleteConfirm(16); }},
     {"21-vault-sync", [] { showObsidianSync(3, 8); }},
     {"22-syncing", [] { showTranscribing(2, 5); }},
+    {"22b-syncing-too-long", [] { showTranscribing(2, 5, 1); }},
     {"23-wifi-connecting", [] { showWifiConnecting(2, 5); }},
     {"24-done", [] { showDone(); }},
     {"25-error", [] { showError("no wifi"); }},

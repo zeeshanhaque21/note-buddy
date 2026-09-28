@@ -16,6 +16,7 @@
 #include <ArduinoJson.h>
 #include "SD_MMC.h"
 #include "esp_heap_caps.h"
+#include "wav_header.h"
 #include "../../secrets.h"
 
 extern const uint8_t x509_crt_bundle_start[] asm("_binary_x509_crt_bundle_start");
@@ -26,8 +27,13 @@ volatile int         g_otaPct   = 0;
 volatile const char* g_otaStage = "idle";
 
 // ─── Transcription ────────────────────────────────────────────────────────────
+// Set when the last transcribeOnce() failure was permanent (the note is over the
+// provider's 25 MB upload limit), so transcribe() skips the retries and the
+// caller can report the note as skipped rather than failed.
+static bool s_lastPermFail = false;
+
 static bool transcribeOnce(const String& wavPath, int noteNum) {
-  // Pick provider: 0 = OpenAI whisper-1, 1 = Groq whisper-large-v3-turbo
+  // Pick provider: 0 = the provider whisper-1, 1 = Groq whisper-large-v3-turbo
   uint8_t prov  = cfg::sttProvider();
   String  key   = (prov == 1) ? cfg::groqKey()   : cfg::openaiKey();
   const char* host  = (prov == 1) ? "api.groq.com" : "api.openai.com";
@@ -42,6 +48,14 @@ static bool transcribeOnce(const String& wavPath, int noteNum) {
   File f = SD_MMC.open(wavPath.c_str());
   if (!f) return false;
   size_t fileSize = f.size();
+  if (wavTooLongForUpload((unsigned long)fileSize)) {
+    // Permanent: the provider rejects anything over 25 MB, so never retry.
+    Serial.printf("[Whisper] note %d too long (%u B) - transcribe on phone\n",
+                  noteNum, (unsigned)fileSize);
+    f.close();
+    s_lastPermFail = true;
+    return false;
+  }
 
   String bnd = "----AmarBoundary";
   String pre = "--" + bnd + "\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n" + String(model) + "\r\n"
@@ -112,9 +126,11 @@ static bool transcribeOnce(const String& wavPath, int noteNum) {
 }
 
 bool transcribe(const String& wavPath, int noteNum) {
+  s_lastPermFail = false;
   for (int attempt = 0; attempt < 3; attempt++) {
     if (WiFi.status() != WL_CONNECTED) return false;
     if (transcribeOnce(wavPath, noteNum)) return true;
+    if (s_lastPermFail) return false;   // too long for the provider: retrying cannot help
     if (attempt < 2) { Serial.printf("[Whisper] retry %d/2\n", attempt + 1); delay(3000); }
   }
   return false;
@@ -129,17 +145,19 @@ void transcribeAll() {
 
   int pending = 0;
   for (int i=0; i<(int)noteIndex.size(); i++) if(!noteIndex[i].hasText) pending++;
-  int done = 0;
+  int done = 0, skipped = 0;
   for (int i=0; i<(int)noteIndex.size(); i++) {
     if (noteIndex[i].hasText) continue;
     if (WiFi.status() != WL_CONNECTED) {
       Serial.printf("[Whisper] wifi lost; %d note(s) stay pending\n", pending - done);
       break;
     }
-    showTranscribing(done, pending);
+    showTranscribing(done, pending, skipped);
     char wp[64]; snprintf(wp, sizeof(wp), "%s/note_%03d.wav", NOTES_DIR, noteIndex[i].num);
     if (transcribe(String(wp), noteIndex[i].num)) done++;
+    else if (s_lastPermFail) skipped++;   // over the upload limit: phone-only
   }
+  if (skipped) Serial.printf("[Whisper] %d note(s) too long for the cloud - transcribe on phone\n", skipped);
   Serial.printf("[Whisper] synced %d/%d pending\n", done, pending);
 }
 

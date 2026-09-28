@@ -6,3 +6,5 @@ extern bool g_lastRecTooShort;   // set true when a recording was discarded for 
 
 bool record();
 bool playWavFile(const char* path);
+// Boot repair of stale WAV headers after a power cut; returns files fixed.
+int  repairWavHeaders();

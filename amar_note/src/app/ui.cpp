@@ -433,7 +433,7 @@ void showObsidianSync(int done, int total) {
   refresh();
 }
 
-void showTranscribing(int done, int total) {
+void showTranscribing(int done, int total, int skipped) {
   clearWhite();
   drawKicker("syncing", 20);
   iconSync(100, 72);
@@ -446,6 +446,11 @@ void showTranscribing(int done, int total) {
     drawStrC(100, 142, b, 1, BLACK);
   } else {
     drawStrC(100, 142, "please wait", 1, BLACK);
+  }
+  if (skipped > 0) {
+    // Notes past the cloud STT upload limit are left for the phone.
+    char s[24]; snprintf(s, sizeof(s), "%d too long - phone", skipped);
+    drawStrC(100, 160, s, 1, BLACK);
   }
   refresh();
 }

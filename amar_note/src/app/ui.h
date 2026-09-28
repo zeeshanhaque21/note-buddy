@@ -34,7 +34,7 @@ void showTagBrowser(int cursor);
 void showNoteList(int cursor);
 void showNoteDetail(int cursor);
 void showDeleteConfirm(int noteNum);
-void showTranscribing(int done, int total);
+void showTranscribing(int done, int total, int skipped = 0);
 void showWifiConnecting(int attempt, int maxA);
 void showDone();
 void showError(const char* msg);

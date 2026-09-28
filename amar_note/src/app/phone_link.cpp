@@ -654,6 +654,10 @@ static void handleAudio(const String& uid) {
     if (client.write(buf, n) != n) break;
   }
   f.close();
+  // A 12 h note streams for many minutes, far past PL_WIFI_IDLE_MS, so the idle
+  // check in loop() would shut Wi-Fi down the instant the body ends - before the
+  // client has drained the socket tail or sent its ack. Restart the idle clock.
+  touchWifiActivity();
 }
 
 static void handleAck(const String& uid) {

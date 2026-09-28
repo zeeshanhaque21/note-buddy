@@ -330,6 +330,8 @@ void setup() {
   loadTags();
   loadIndex();
   Serial.printf("[SD] %d notes\n", (int)noteIndex.size());
+  int repaired = repairWavHeaders();
+  if (repaired) Serial.printf("[SD] repaired %d wav header(s)\n", repaired);
 
   phonelink::begin();
 

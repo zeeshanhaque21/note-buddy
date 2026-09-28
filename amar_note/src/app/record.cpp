@@ -3,6 +3,7 @@
 #include "../../globals.h"
 #include "../../types.h"
 #include "record.h"
+#include "wav_header.h"
 #include "SD_MMC.h"
 #include "esp_heap_caps.h"
 #include "notes.h"
@@ -55,6 +56,20 @@ static void recProducerTask(void* arg) {
   vTaskDelete(NULL);
 }
 
+// Rewrite the 44-byte WAV header with the sample count recorded so far, then
+// resume appending at the end of the data.  Called at start, every
+// REC_HDR_EVERY_MS while recording, and once at the end, so a power cut loses
+// at most that much header staleness (boot repair fixes the rest from the file
+// size anyway).
+static void writeHeader(File& f, uint32_t dataBytes) {
+  uint8_t h[44];
+  wavBuildHeader(h, SAMPLE_RATE, dataBytes);
+  f.seek(0);
+  f.write(h, 44);
+  f.flush();
+  f.seek(44 + dataBytes);
+}
+
 bool record() {
   g_lastRecTooShort = false;   // clear stale state from any previous call
 
@@ -65,7 +80,7 @@ bool record() {
   File f = SD_MMC.open(path, FILE_WRITE);
   if (!f) return false;
 
-  uint8_t header[44]={}; f.write(header, 44);
+  writeHeader(f, 0);
 
   RecCtx ctx;
   ctx.ring = xRingbufferCreateWithCaps(REC_RING_LEN, RINGBUF_TYPE_BYTEBUF, MALLOC_CAP_SPIRAM);
@@ -102,11 +117,18 @@ bool record() {
     return true;
   };
 
-  uint32_t lastUi = 0;
+  uint32_t lastUi = 0, lastHdr = 0;
   while (!g_stopRecording && (millis() - t0 < MAX_REC_MS)) {
     drain(pdMS_TO_TICKS(40));
 
     uint32_t now = millis();
+
+    // Periodic header refresh: a crash loses at most REC_HDR_EVERY_MS of sizes.
+    if (now - lastHdr >= REC_HDR_EVERY_MS) {
+      lastHdr = now;
+      writeHeader(f, totalMono);
+    }
+
     bool btnDown = (digitalRead(BTN_REC) == LOW);
     if (btnDown && !btnWasDown) {
       btnDownAt  = now;
@@ -153,21 +175,48 @@ bool record() {
     }
   }
 
-  f.seek(0);
-  uint32_t dB=totalMono, fS=dB+36, bR=SAMPLE_RATE*2;
-  uint16_t bA=2,aF=1,ch=1,bps=16; uint32_t fL=16,sr=SAMPLE_RATE;
-  f.write((uint8_t*)"RIFF",4); f.write((uint8_t*)&fS,4);
-  f.write((uint8_t*)"WAVE",4); f.write((uint8_t*)"fmt ",4);
-  f.write((uint8_t*)&fL,4);   f.write((uint8_t*)&aF,2);
-  f.write((uint8_t*)&ch,2);   f.write((uint8_t*)&sr,4);
-  f.write((uint8_t*)&bR,4);   f.write((uint8_t*)&bA,2);
-  f.write((uint8_t*)&bps,2);
-  f.write((uint8_t*)"data",4); f.write((uint8_t*)&dB,4);
+  writeHeader(f, totalMono);
   f.close();
 
   lastRecNum = num;
   Serial.printf("[Rec] done: %lu bytes\n", (unsigned long)totalMono);
   return totalMono > 1000;
+}
+
+// Boot repair: a power cut mid-recording leaves the RIFF/data sizes stale (or
+// the header never written at all).  Walk /notes and rewrite the header of any
+// WAV whose declared sizes disagree with the actual file length.  Cheap: one
+// 44-byte read per note, a write only for the broken ones.
+int repairWavHeaders() {
+  int fixed = 0;
+  File dir = SD_MMC.open(NOTES_DIR);
+  if (!dir || !dir.isDirectory()) return 0;
+
+  for (File e = dir.openNextFile(); e; e = dir.openNextFile()) {
+    String name = e.name();
+    e.close();
+    int slash = name.lastIndexOf('/');
+    String base = slash >= 0 ? name.substring(slash + 1) : name;
+    if (!base.endsWith(".wav")) continue;
+    String path = slash >= 0 ? name : String(NOTES_DIR) + "/" + base;
+
+    File f = SD_MMC.open(path.c_str(), "r+");
+    if (!f) continue;
+    uint32_t size = (uint32_t)f.size();
+    uint8_t onDisk[44], hdr[44];
+    if (size >= 44 && f.read(onDisk, 44) == 44 && wavHeaderFix(onDisk, size, hdr)) {
+      f.seek(0);
+      if (f.write(hdr, 44) == 44) {
+        f.flush();
+        fixed++;
+        Serial.printf("[Rec] header repaired: %s (%lu bytes)\n",
+                      path.c_str(), (unsigned long)size);
+      }
+    }
+    f.close();
+  }
+  dir.close();
+  return fixed;
 }
 
 // Walk RIFF sub-chunks to find the real PCM data offset.
