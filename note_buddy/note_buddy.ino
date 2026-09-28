@@ -43,7 +43,6 @@ extern "C" {
 #include "src/app/sleep.h"
 #include "src/app/record.h"
 #include "src/app/config_store.h"
-#include "src/app/nvs_migrate.h"
 #include "src/app/obsidian.h"
 #include "src/app/usb_msc.h"
 #include "src/app/touch.h"
@@ -266,10 +265,6 @@ void setup() {
 
   Serial.begin(115200);
   delay(300);
-
-  // One-time rename migration: settings written under the old namespace must
-  // follow the device, or it comes up with no Wi-Fi, no keys and no phone bond.
-  migrateNvsNamespace("amar", NVS_NAMESPACE);
 
   cfg::begin();
 
