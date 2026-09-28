@@ -119,9 +119,10 @@
 /* Firmware version — bump here only; FW_VERSION is an alias for back-compat */
 #define FIRMWARE_VERSION  "v1.8.0"
 #define FW_VERSION        FIRMWARE_VERSION
+/* This build carries the Note Buddy rename and the 12 h recording cap. */
 
 /* OTA update source — GitHub releases for this repo */
-#define OTA_GITHUB_OWNER  "mjpcomp"
+#define OTA_GITHUB_OWNER  "zeeshanhaque21"
 #define OTA_GITHUB_REPO   "note-buddy"
 
 /* ── Nekogotchi (virtual pet) ──────────────────────────────────────────────── */
