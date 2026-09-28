@@ -41,7 +41,9 @@ namespace {
 
 int migrateNvsNamespace(const char* fromNs, const char* toNs) {
   nvs_handle_t src, dst;
-  if (nvs_open(fromNs, NVS_READWRITE, &src) != ESP_OK) return 0;  // nothing to migrate
+  // Read-only first: NVS_READWRITE would *create* the namespace, so a device that
+  // already migrated would take the full path on every boot and log every time.
+  if (nvs_open(fromNs, NVS_READONLY, &src) != ESP_OK) return 0;  // nothing to migrate
   if (nvs_open(toNs, NVS_READWRITE, &dst) != ESP_OK) { nvs_close(src); return 0; }
 
   int moved = 0;
@@ -61,9 +63,14 @@ int migrateNvsNamespace(const char* fromNs, const char* toNs) {
 
   nvs_commit(dst);
   nvs_close(dst);
-  nvs_erase_all(src);  // so a later flash cannot resurrect the old namespace
-  nvs_commit(src);
   nvs_close(src);
+  // Erase the old namespace last, and only once the copy is committed, so a
+  // power cut mid-migration leaves the settings still readable under the old name.
+  if (nvs_open(fromNs, NVS_READWRITE, &src) == ESP_OK) {
+    nvs_erase_all(src);
+    nvs_commit(src);
+    nvs_close(src);
+  }
 
   Serial.printf("[nvs] migrated %d key(s) from '%s' to '%s'\n", moved, fromNs, toNs);
   return moved;
