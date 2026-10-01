@@ -12,8 +12,8 @@
 namespace phonelink {
 
 // ── Lifecycle ───────────────────────────────────────────────────────────────
-// Called once from setup().  Loads / creates the HTTP bearer token and records
-// whether a bond already exists.  Does NOT start the BLE stack.
+// Called once from setup(). Loads/creates the HTTP token and opens a pairing,
+// manual-wake or bounded pending-note discovery window as appropriate.
 void begin();
 
 // Shut down both radios without erasing bonds or config (power diagnostics).
@@ -54,12 +54,15 @@ LinkState getState();
 String statusLine();
 
 // ── Recording / note hooks ──────────────────────────────────────────────────
-// Call after a recording is saved: advertises for 5 minutes with the pending
+// Call after a recording is saved: advertises for 30 seconds with the pending
 // flag set, and notifies Status.
 void notifyNoteSaved();
 
-// True while a paired phone has not yet fetched a fresh note and the 5-minute
-// post-save advertising window is still open; deep sleep waits until then.
+// A short coordination window, with a hard deadline even if a phone stalls.
+void requestSync();
+bool syncReadyForSleep();
+
+// Pairing, bounded coordination, active Wi-Fi transfer or OTA suppress sleep.
 bool holdAwake();
 
 // Returns true (and refuses the transfer) while a recording is in progress.

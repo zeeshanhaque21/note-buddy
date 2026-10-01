@@ -8,12 +8,75 @@
 #include "config_store.h"
 #include "network.h"
 #include "phone_link.h"
+#include "sync_policy.h"
+#include "SD_MMC.h"
+#include "esp_sleep.h"
+#include "esp_system.h"
+#include "esp_ota_ops.h"
 #include "../../sounds.h"
 #include "WiFi.h"
 
 extern "C" {
 #include "../../src/audio/audio_bsp.h"
 }
+
+namespace {
+RTC_DATA_ATTR syncpolicy::State syncState{};
+bool offerOnWake = false;
+
+bool otaNeedsVerification() {
+  esp_ota_img_states_t status;
+  const esp_partition_t* p = esp_ota_get_running_partition();
+  return p && esp_ota_get_state_partition(p, &status) == ESP_OK &&
+         status == ESP_OTA_IMG_PENDING_VERIFY;
+}
+
+void armSleep(uint32_t seconds) {
+  board.POWEER_Audio_OFF();
+  board.POWEER_EPD_OFF();
+  board.VBAT_POWER_ON();
+  ESP_ERROR_CHECK(gpio_hold_en(EPD_PWR_PIN));
+  ESP_ERROR_CHECK(gpio_hold_en(Audio_PWR_PIN));
+  ESP_ERROR_CHECK(gpio_hold_en(VBAT_PWR_PIN));
+  gpio_deep_sleep_hold_en();
+  ESP_ERROR_CHECK(esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL));
+  ESP_ERROR_CHECK(esp_sleep_enable_ext1_wakeup(
+      (1ULL << BTN_REC) | (1ULL << BTN_PWR), ESP_EXT1_WAKEUP_ANY_LOW));
+  if (seconds)
+    ESP_ERROR_CHECK(esp_sleep_enable_timer_wakeup((uint64_t)seconds * 1000000ULL));
+  Serial.flush();
+  esp_deep_sleep_start();
+}
+}
+
+void sleepBoot(bool sweepReturned) {
+  if (esp_reset_reason() != ESP_RST_DEEPSLEEP) {
+    syncState = {};
+    return;
+  }
+  gpio_deep_sleep_hold_dis();
+  gpio_hold_dis(EPD_PWR_PIN);
+  gpio_hold_dis(Audio_PWR_PIN);
+  gpio_hold_dis(VBAT_PWR_PIN);
+  if (sweepReturned || !syncpolicy::valid(syncState)) return;
+  offerOnWake = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1 &&
+                syncpolicy::offerSync(syncState);
+  if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER &&
+      (!syncState.pending || syncpolicy::offerSync(syncState)) &&
+      !cfg::stayAwake() && !isBatteryCharging() && !otaNeedsVerification()) {
+    Serial.println("[sleep] empty/exhausted timer wake, skipping peripheral boot");
+    armSleep(0);
+  }
+}
+
+void syncReconcilePending(unsigned pending) { syncpolicy::reconcile(syncState, pending); }
+void syncResetRetries(unsigned pending) { syncpolicy::success(syncState, pending); }
+void syncAttemptFailed(unsigned pending) {
+  syncpolicy::reconcile(syncState, pending);
+  syncpolicy::failed(syncState);
+}
+bool syncOfferOnWake() { return offerOnWake && syncState.pending; }
+unsigned syncFailureCount() { return syncState.failures; }
 
 void resetActivity() {
   lastActivityMs = millis();
@@ -35,10 +98,9 @@ void enterUltraSleep() {
   // covers the USB plug as well as a pack above its charge voltage, which is
   // what this check needs — a full pack settles below the charge threshold
   // while still on USB.
-  // Same for a fresh note the paired phone has not fetched yet: deep sleep would
-  // end the 5-minute advertising window promised by the phone link protocol.
+  // Pairing, an in-progress transfer and OTA verification also need a live CPU.
   bool usb = isBatteryCharging();
-  if (usb || phonelink::holdAwake()) {
+  if (usb || phonelink::holdAwake() || otaNeedsVerification()) {
     Serial.println(usb ? "[sleep] USB power present, sleep suppressed"
                        : "[sleep] waiting for the phone to fetch a new note");
     resetActivity();
@@ -58,7 +120,11 @@ void enterUltraSleep() {
   // and makes the subsequent refresh reliable regardless of prior state.
   if (display) display->EPD_Init();
 
-  showUltraSleepScreen();   // final image; refresh completes (read_busy) before we continue
+  auto link = phonelink::getState();
+  syncReconcilePending(link.pending);
+  uint32_t retry = link.bonded ? syncpolicy::retrySeconds(syncState) : 0;
+  if (link.pending) showNotesWaiting(link.pending, retry, true);
+  else showUltraSleepScreen();
   delay(120);
 
   stopTransferMode();
@@ -78,12 +144,13 @@ void enterUltraSleep() {
   // Keep the battery power latch engaged so the RTC domain stays alive to wake
   // us on a button press.
   board.VBAT_POWER_ON();
-
-  uint64_t wakeMask = (1ULL << BTN_REC) | (1ULL << BTN_PWR);
-  esp_sleep_enable_ext1_wakeup(wakeMask, ESP_EXT1_WAKEUP_ANY_LOW);
-
+  SD_MMC.end();
+  Serial.printf("[sleep] pending=%u failures=%u retry=%lus\n",
+                (unsigned)syncState.pending, (unsigned)syncState.failures,
+                (unsigned long)retry);
   delay(50);
-  esp_deep_sleep_start();
+  // Do not deinit/reinit NimBLE: deep sleep resets its entire lifetime.
+  armSleep(retry);
 }
 
 // ─── checkBatteryWarning ────────────────────────────────────────────────────
@@ -138,6 +205,10 @@ void checkAutoSleep() {
 #endif
   if (transferServerActive) return;
   if (state == STATE_RECORDING) return;
+  if (phonelink::syncReadyForSleep() && !cfg::stayAwake() && !isBatteryCharging()) {
+    enterUltraSleep();
+    return;
+  }
   // "stay awake" is enforced inside enterUltraSleep(), which is also reachable
   // straight from the button handlers; checking it here too would just be a
   // second place to forget it.

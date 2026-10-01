@@ -42,6 +42,7 @@ void showWifiConnecting(int attempt, int maxA);
 void showDone();
 void showError(const char* msg);
 void showUltraSleepScreen();
+void showNotesWaiting(unsigned pending, unsigned retrySeconds, bool sleeping);
 void showPlaybackOverlay();
 void showTransferConnecting();
 void showTransferMode(const char* ip);

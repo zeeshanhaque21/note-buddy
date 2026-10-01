@@ -57,7 +57,7 @@ extern "C" {
 const char* DEFAULT_TAGS[]    = { "Note", "Work", "Idea", "Buy", "Private" };
 const char* MENU_ITEMS[]      = { "Notes", "Tags", "Sync", "Settings", "USB Drive", "Tamagotchi" };
 // Rows: Sounds | Transfer | Device | Idle Rec | Min Rec | Reset
-const char* SETTINGS_ITEMS[]  = { "Sounds", "Transfer", "Device", "Phone", "idle rec", "min rec", "Reset" };
+const char* SETTINGS_ITEMS[]  = { "Sounds", "Transfer", "Device", "Phone", "idle rec", "min rec", "Stay awake", "Reset" };
 
 // ─── Global variable definitions ──────────────────────────────────────────────────────────────────────
 board_power_bsp_t      board(EPD_PWR_PIN, Audio_PWR_PIN, VBAT_PWR_PIN);
@@ -163,6 +163,7 @@ void startAlwaysOnFlow() {
   noteBuddySoundSetEnabled(false);
   recordAlways();
   noteBuddySoundSetEnabled(true);
+  if (g_aoStats.notes) phonelink::notifyNoteSaved();
 
   state = STATE_ALWAYS_ON_CONFIRM;
   showAlwaysOnConfirm(true);
@@ -292,6 +293,7 @@ void setup() {
   delay(300);
 
   cfg::begin();
+  sleepBoot(sweepReturned);
 
   pinMode(BTN_REC, INPUT_PULLUP);
   pinMode(BTN_PWR, INPUT_PULLUP);
@@ -324,8 +326,9 @@ void setup() {
   wokeFromUltraSleep  = (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1);
   delay(50);
 
-  wakeToMenuRequested = (!sweepReturned && wokeFromUltraSleep && digitalRead(BTN_PWR) == LOW);
-  wakeToRecRequested  = (!sweepReturned && wokeFromUltraSleep && digitalRead(BTN_REC) == LOW);
+  const uint64_t wakeButtons = esp_sleep_get_ext1_wakeup_status();
+  wakeToMenuRequested = (!sweepReturned && wokeFromUltraSleep && (wakeButtons & (1ULL << BTN_PWR)));
+  wakeToRecRequested  = (!sweepReturned && wokeFromUltraSleep && (wakeButtons & (1ULL << BTN_REC)));
 
   resetActivity();
 
@@ -362,6 +365,11 @@ void setup() {
 
   if (powerSweepShowResult()) {
     state = STATE_SAVED; // any button returns to idle without starting a take
+  } else if (syncOfferOnWake()) {
+    wakeToMenuRequested = wakeToRecRequested = false;
+    state = STATE_SYNC_CONFIRM;
+    showNotesWaiting(phonelink::getState().pending, 0, false);
+    ignoreHeldButtons();
   } else if (wakeToMenuRequested) {
     menuCursor = 0;
     state = STATE_MENU;
@@ -652,10 +660,9 @@ static bool handleTouch() {
   }
 
   if (state == STATE_SETTINGS) {
-    // 7 rows at y0=32, step=24, h=20
-    const int rowY[7] = { 32, 56, 80, 104, 128, 152, 176 };
+    // Match the eight rows rendered by showSettings(), including stay-awake.
     for (int i = 0; i < SETTINGS_COUNT; i++) {
-      if (touchHitTest(tx, ty, 16, rowY[i], 168, 20)) {
+      if (touchHitTest(tx, ty, 16, 32 + i * 21, 168, 18)) {
         soundSelect();
         settingsCursor = i;
         if (i == 0) {
@@ -675,6 +682,9 @@ static bool handleTouch() {
           showSettings(settingsCursor);
         } else if (i == 5) {
           cycleMinRecSecs();
+          showSettings(settingsCursor);
+        } else if (i == 6) {
+          cfg::setStayAwake(!cfg::stayAwake());
           showSettings(settingsCursor);
         } else {
           resetMenuCursor = 0;
@@ -1022,6 +1032,16 @@ void loop() {
 
   ButtonEvent recEv = pollButton(BTN_REC, false);
   ButtonEvent pwrEv = pollButton(BTN_PWR, true);
+
+  if (state == STATE_SYNC_CONFIRM) {
+    if (recEv == EV_SINGLE || pwrEv == EV_SINGLE) {
+      if (recEv == EV_SINGLE) phonelink::requestSync();
+      state = STATE_IDLE;
+      resetActivity();
+      showIdle();
+    }
+    return;
+  }
 
   if (state == STATE_IDLE) {
     if (recEv == EV_SINGLE) startRecordFlow();

@@ -6,9 +6,9 @@
 //   * BLE GATT server (NimBLE-Arduino 2.x) started lazily, only while needed
 //   * Wi-Fi STA + WebServer on :80 for bulk note transfer, 90 s idle shutdown
 //
-// The BLE stack is torn down (NimBLEDevice::deinit) whenever it is not needed,
-// so an idle device that is not charging never pays BLE's RAM/power cost after
-// boot.  All state is kept in this translation unit and exposed via phone_link.h.
+// Advertising stops when no awake window remains. Ordinary deep sleep resets
+// the stack without a repeated deinit/reinit cycle. All live link state stays
+// in this translation unit; the sleep module owns the RTC retry snapshot.
 
 #include "phone_link.h"
 #include "../../config.h"
@@ -19,6 +19,8 @@
 #include "rtc.h"
 #include "ui.h"
 #include "config_store.h"
+#include "sleep.h"
+#include "sync_policy.h"
 
 #include <WiFi.h>
 #include <WebServer.h>
@@ -44,7 +46,7 @@
 #define PL_MFG_COMPANY    0xFFFF
 #define PL_ADV_INTERVAL   160          // 100 ms  (0.625 ms units)
 #define PL_PAIRING_MS     (3UL * 60UL * 1000UL)   // pairing mode lasts 3 minutes
-#define PL_RECORD_ADV_MS  (5UL * 60UL * 1000UL)   // advertise 5 min after a save
+#define PL_RECORD_ADV_MS  syncpolicy::DISCOVERY_MS
 #define PL_WAKE_ADV_MS    ULTRA_SLEEP_MS           // advertise from wake until idle sleep
 #define PL_WIFI_IDLE_MS   (90UL * 1000UL)         // HTTP idle shutdown
 #define PL_WIFI_CONNECT_MS 20000UL                // "wifi" op connect timeout
@@ -104,6 +106,10 @@ static bool s_needBondRefresh = false;
 // so Arduino does not auto-validate a freshly OTA'd image.
 static bool     s_selfTestPassed = false;
 static uint32_t s_bootMs         = 0;   // millis() at first loop tick
+static bool s_syncActive = false;
+static bool s_sleepRequested = false;
+static uint32_t s_syncStartMs = 0;
+static int s_syncPending = 0;
 
 // ─── Forward decls ──────────────────────────────────────────────────────────
 static void   bleStart();
@@ -382,7 +388,8 @@ static void bleStop() {
 }
 
 static void updateAdvertising() {
-  bool needAdv = s_pairing || s_connected || millis() < s_advUntil || isBatteryCharging();
+  bool needAdv = s_pairing || s_connected ||
+                 (s_advUntil && (int32_t)(s_advUntil - millis()) > 0) || isBatteryCharging();
   if (needAdv) bleStart();
   if (!s_bleUp) return;
 
@@ -704,6 +711,11 @@ static void handleAck(const String& uid) {
     }
   }
   markNoteTransferred(num, title.length() ? title.c_str() : nullptr);
+  // A failed SD metadata write is not a successful sync and must not reset
+  // the retry ceiling or tell the phone that its ACK was durably accepted.
+  if (!noteTransferred(num)) { sendErr(500, "ack_not_saved"); return; }
+  s_syncPending = pendingCount();
+  syncResetRetries(s_syncPending);
   publishStatus();
   s_http.send(204, "text/plain", "");
 }
@@ -954,6 +966,8 @@ namespace phonelink {
 void suspend() {
   s_pairing = false;
   s_advUntil = 0;
+  s_syncActive = false;
+  s_sleepRequested = false;
   wifiDown();
   bleStop();
 }
@@ -986,6 +1000,7 @@ void begin() {
 
   Serial.printf("[phone] name=%s mac=%s bonded=%d\n",
                 s_name.c_str(), s_macStr.c_str(), (int)s_bonded);
+  syncReconcilePending(pendingCount());
 
   // First boot with no bond: pair automatically (spec: "automatically on first
   // boot when no bond exists"), for the standard 3-minute window.
@@ -994,6 +1009,12 @@ void begin() {
   // again, so a paired phone's "Sync now" works after the user taps a button.
   else s_advUntil = millis() + PL_WAKE_ADV_MS;
   updateAdvertising();
+  if (s_bonded && pendingCount() > 0 && !syncOfferOnWake()) {
+    s_syncActive = true;
+    s_syncPending = pendingCount();
+    s_syncStartMs = millis();
+    s_advUntil = s_syncStartMs + PL_RECORD_ADV_MS;
+  }
 
   // No valid RTC time (never set, or the battery ran flat): bring Wi-Fi up once
   // so loop() can fetch NTP. It idles down after 90 s like any wifi_up.
@@ -1007,14 +1028,14 @@ void loop() {
   uint32_t now = millis();
 
   // Pairing window expiry.
-  if (s_pairing && now >= s_pairingUntil) {
+  if (s_pairing && (int32_t)(now - s_pairingUntil) >= 0) {
     s_pairing = false;
     Serial.println("[phone] pairing window closed");
     publishStatus();
   }
 
   // Record-triggered advertising expiry.
-  if (s_advUntil && now >= s_advUntil) {
+  if (s_advUntil && (int32_t)(now - s_advUntil) >= 0) {
     s_advUntil = 0;
     updateAdvertising();
   }
@@ -1088,6 +1109,22 @@ void loop() {
     wifiDown();
   }
 
+  // Discovery is short; a connected phone gets a bounded transfer window.
+  // HTTP handlers run to completion before this check, so no file is cut off
+  // halfway through a request. OTA has its own timeout and restart handling.
+  if (s_syncActive && state != STATE_RECORDING && !s_otaActive) {
+    const uint32_t elapsed = now - s_syncStartMs;
+    if (syncpolicy::windowEnded(elapsed, s_syncPending, s_connected,
+                                s_wifiConnecting || s_wifiUp)) {
+      if (s_syncPending) syncAttemptFailed(pendingCount());
+      s_syncActive = false;
+      s_sleepRequested = true;
+      s_advUntil = 0;
+      updateAdvertising();
+      Serial.printf("[phone] sync window ended, failures=%u\n", syncFailureCount());
+    }
+  }
+
   // Re-evaluate advertising lazily (cheap: only touches NimBLE when it flips).
   static uint32_t lastAdvCheck = 0;
   if (now - lastAdvCheck > 3000) {
@@ -1145,14 +1182,26 @@ String statusLine() {
 }
 
 void notifyNoteSaved() {
-  // Advertise for 5 minutes so the phone can fetch the fresh note.
+  // A new recording starts a fresh bounded retry budget.
+  requestSync();
+}
+
+void requestSync() {
+  s_syncPending = pendingCount();
+  syncResetRetries(s_syncPending);
+  s_sleepRequested = false;
+  s_syncActive = s_bonded && s_syncPending > 0;
+  s_syncStartMs = millis();
   s_advUntil = millis() + PL_RECORD_ADV_MS;
   updateAdvertising();
   publishStatus();
 }
 
+bool syncReadyForSleep() { return s_sleepRequested; }
+
 bool holdAwake() {
-  return s_bonded && s_advUntil && millis() < s_advUntil && pendingCount() > 0;
+  return s_pairing || s_otaActive ||
+         (!s_sleepRequested && (s_syncActive || s_wifiConnecting || s_wifiUp));
 }
 
 bool recordingActive() { return state == STATE_RECORDING; }

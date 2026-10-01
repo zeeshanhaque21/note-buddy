@@ -599,6 +599,26 @@ void showOtaFailed(const char* msg) {
   refresh();
 }
 
+void showNotesWaiting(unsigned pending, unsigned retrySeconds, bool sleeping) {
+  clearWhite();
+  drawHeader("notes waiting", nullptr);
+  char info[40];
+  snprintf(info, sizeof(info), "%u unsent", pending);
+  drawStrC(100, 50, info, 2, BLACK);
+  if (sleeping) {
+    if (retrySeconds) snprintf(info, sizeof(info), "retry in %u min", retrySeconds / 60);
+    else snprintf(info, sizeof(info), "button wake only");
+    drawStrC(100, 96, info, 1, BLACK);
+    drawStrC(100, 139, "recordings are safe", 1, BLACK);
+    drawStrC(100, 177, "press a button to wake", 1, BLACK);
+  } else {
+    drawStrC(100, 96, "sync with phone?", 1, BLACK);
+    drawStrC(100, 144, "REC: sync", 1, BLACK);
+    drawStrC(100, 176, "PWR: skip", 1, BLACK);
+  }
+  forceFullRefresh();
+}
+
 void showUltraSleepScreen() {
   clearWhite();
   #ifdef LOGO_WIDTH

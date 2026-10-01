@@ -7,6 +7,8 @@ namespace syncpolicy {
 constexpr uint32_t MAGIC = 0x53594e31;
 constexpr uint8_t MAX_FAILURES = 5;
 constexpr uint32_t FIRST_RETRY_SECONDS = 300;
+constexpr uint32_t DISCOVERY_MS = 30000;
+constexpr uint32_t SESSION_LIMIT_MS = 180000;
 
 struct State {
   uint32_t magic;
@@ -34,5 +36,9 @@ inline uint32_t retrySeconds(const State& s) {
 }
 inline bool offerSync(const State& s) {
   return valid(s) && s.pending && s.failures == MAX_FAILURES;
+}
+inline bool windowEnded(uint32_t elapsed, uint32_t pending, bool connected, bool wifiBusy) {
+  return !pending || elapsed >= SESSION_LIMIT_MS ||
+         (elapsed >= DISCOVERY_MS && !connected && !wifiBusy);
 }
 } // namespace syncpolicy

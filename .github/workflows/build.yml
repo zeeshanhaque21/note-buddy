@@ -46,7 +46,13 @@ jobs:
         run: |
           arduino-cli lib install \
             "ArduinoJson@7.3.1" \
+            "NimBLE-Arduino@2.5.1" \
             "Adafruit GFX Library"
+
+      - name: Check sync retry policy
+        run: |
+          c++ -std=c++11 -Wall -Wextra -Werror tools/sync_policy_test.cpp -o sync-policy-test
+          ./sync-policy-test
 
       # ── 5. Create secrets.h stub ─────────────────────────────────────────
       - name: Create secrets.h stub
@@ -67,7 +73,7 @@ jobs:
         run: |
           PARTITIONS_PATH="${{ github.workspace }}/note_buddy/partitions.csv"
           arduino-cli compile \
-            --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=8M,PartitionScheme=custom \
+            --fqbn esp32:esp32:esp32s3:PSRAM=opi,CDCOnBoot=cdc,FlashSize=8M,PartitionScheme=custom \
             --build-property "build.custom_partitions=${PARTITIONS_PATH}" \
             --export-binaries \
             note_buddy/note_buddy.ino

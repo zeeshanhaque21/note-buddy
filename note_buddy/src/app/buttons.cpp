@@ -19,6 +19,12 @@ namespace {
   inline int idx(int pin) { return pin == BTN_REC ? 0 : 1; }
 }
 
+// A press that woke the MCU must not also confirm an action on the wake screen.
+void ignoreHeldButtons() {
+  for (int i = 0; i < 2; ++i)
+    st[i].phase = isDown(i ? BTN_PWR : BTN_REC) ? PH_LONGFIRED : PH_IDLE;
+}
+
 ButtonEvent readButtonEvent(int pin) {
   BtnState& b = st[idx(pin)];
   bool down = isDown(pin);

@@ -351,6 +351,13 @@ bool alwaysOnRecording()   { return g_aoStats.recording; }
  * entering rather than from in here.
  */
 bool recordAlways(uint32_t maxDurationMs) {
+  // The measured sweep captured cleanly at 80 MHz. Restore the caller's clock
+  // on every exit, including allocation/task failures, before UI or transfer.
+  struct CaptureClock {
+    uint32_t previous = getCpuFrequencyMhz();
+    CaptureClock() { setCpuFrequencyMhz(80); }
+    ~CaptureClock() { setCpuFrequencyMhz(previous); }
+  } clock;
   g_lastRecError = REC_ERR_NONE;
   s_aoError = REC_ERR_NONE;
   s_aoPreFill = 0;

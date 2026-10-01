@@ -145,6 +145,9 @@ int main() {
     {"46-power-sleep", [] { showPowerSweep(7, "deep sleep", "auto wake at end", 60); }},
     {"47-power-done", [] { showPowerSweep(0, "sweep complete", "USB restored", 0); }},
     {"48-power-ble", [] { showPowerSweep(6, "BLE advertising", "audio off / no phone", 60); }},
+    {"49-notes-waiting", [] { showNotesWaiting(3, 600, true); }},
+    {"50-sync-exhausted", [] { showNotesWaiting(3, 0, true); }},
+    {"51-sync-offer", [] { showNotesWaiting(3, 0, false); }},
   };
   for (auto& s : screens) {
     display->EPD_Clear();

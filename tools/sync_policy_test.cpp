@@ -32,5 +32,15 @@ int main() {
   assert(!valid(s) && retrySeconds(s) == 0);
   reconcile(s, 2);
   assert(s.failures == 0 && s.pending == 2);
-  puts("PASS: pending reconciliation, partial ACK, backoff, five failures, reset");
+  assert(!windowEnded(DISCOVERY_MS - 1, 2, false, false));
+  assert(windowEnded(DISCOVERY_MS, 2, false, false));
+  assert(!windowEnded(DISCOVERY_MS, 2, true, false));
+  assert(!windowEnded(DISCOVERY_MS, 2, false, true));
+  assert(!windowEnded(SESSION_LIMIT_MS - 1, 2, true, true));
+  assert(windowEnded(SESSION_LIMIT_MS, 2, true, true));
+  assert(windowEnded(0, 0, true, true));
+  // Elapsed unsigned subtraction remains correct across millis() wrap.
+  const uint32_t start = UINT32_MAX - 100;
+  assert(windowEnded(uint32_t(start + DISCOVERY_MS) - start, 2, false, false));
+  puts("PASS: pending, partial ACK, backoff, ceiling, reset, bounded/wrapped windows");
 }
