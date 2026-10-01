@@ -4,13 +4,11 @@
 // it with synthetic audio shaped like the real thing: room tone from note_032
 // (p50 27) and speech from the real corpus (p50 39, p75 92).
 //
-// Build: c++ -std=c++17 -O1 -I note_buddy/src/app -o /tmp/seg note_buddy/src/app/segmenter.cpp tools/segmenter_test.cpp
+// Build: c++ -std=c++17 -O1 -I note_buddy/src/app -o build/segmenter_test note_buddy/src/app/segmenter.cpp tools/segmenter_test.cpp
 #include <cstdio>
 #include <vector>
 
 #include "segmenter.h"
-
-static const int FRAME = 100;   // ms per frame
 
 struct Run {
   int frames;
