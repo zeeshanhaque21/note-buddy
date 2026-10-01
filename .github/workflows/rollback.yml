@@ -1,4 +1,4 @@
-# Amar Note — Rollback workflow
+# Note Buddy — Rollback workflow
 #
 # Run from Actions > "Rollback Release" > "Run workflow".
 # Enter the version to REMOVE and the version to DOWNGRADE TO, then click Run.
@@ -83,15 +83,15 @@ jobs:
       - name: Revert FIRMWARE_VERSION in config.h
         run: |
           NEW_VER="v${{ github.event.inputs.downgrade_to }}"
-          sed -i "s|#define FIRMWARE_VERSION  \"v[^\"]*\"|#define FIRMWARE_VERSION  \"$NEW_VER\"|" amar_note/config.h
+          sed -i "s|#define FIRMWARE_VERSION  \"v[^\"]*\"|#define FIRMWARE_VERSION  \"$NEW_VER\"|" note_buddy/config.h
           echo "config.h now reads:"
-          grep FIRMWARE_VERSION amar_note/config.h
+          grep FIRMWARE_VERSION note_buddy/config.h
 
       - name: Commit version revert
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add amar_note/config.h
+          git add note_buddy/config.h
           if git diff --cached --quiet; then
             echo "config.h already at target version — no commit needed"
           else
