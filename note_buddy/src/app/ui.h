@@ -1,4 +1,6 @@
 #pragma once
+
+void showPowerSweep(int step, const char* title, const char* detail, unsigned seconds);
 #include <Arduino.h>
 
 // 48 px status icons, centred on (cx, cy). Other icons are bitmaps drawn with drawIcon() inside ui.cpp.
@@ -27,6 +29,7 @@ void showIdle();
 void showBatteryLow(int pct);
 void showRecording();
 void showRecordingLive(uint32_t elapsedMs, int level);
+void showAlwaysOnConfirm(bool ending);
 void showSaved(int num);
 void showTagSelect(int cursor);
 void showMenu(int cursor);

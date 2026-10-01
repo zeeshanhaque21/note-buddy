@@ -11,6 +11,16 @@ String  wifiPass();
 bool    hasWifi();
 bool    setWifi(const String& ssid, const String& pass);
 
+// ── Wi-Fi fallback (the phone's hotspot) ─────────────────────────────────────
+// A second network, tried only when the primary is unreachable.  The phone
+// provisions this with its own hotspot credentials so notes still transfer
+// when the two are on different networks.  Default empty = feature off.
+String  wifiFallbackSsid();
+String  wifiFallbackPass();
+bool    hasWifiFallback();
+bool    setWifiFallback(const String& ssid, const String& pass);
+void    clearWifiFallback();
+
 // ── OpenAI ──────────────────────────────────────────────────────────────────
 String  openaiKey();
 bool    hasOpenAiKey();
@@ -60,6 +70,28 @@ void    setGithubAiEnrich(bool on);
 // Default false — prevents accidental pocket recordings.
 bool    idleTouchRecord();
 void    setIdleTouchRecord(bool on);
+
+// ── Note numbering ────────────────────────────────────────────────────────────
+// claimNoteNumber(): durably reserves the next note number and returns it.
+// Called BEFORE a recording opens its file, so the number is spent even if the
+// take never completes.  Deriving it from the index instead meant an orphaned
+// note (one that was written but never added to index.csv) handed its number
+// back, and the next recording wrote over it.
+// seedIfMissing seeds the counter on first use after an upgrade, so numbering
+// continues past whatever is already on the card.
+int     claimNoteNumber(uint32_t seedIfMissing);
+
+
+// ── Stay awake ───────────────────────────────────────────────────────────────
+// stayAwake(): when true the device never deep-sleeps, which keeps the
+// USB-Serial/JTAG peripheral (and therefore esptool) alive.  Deep sleep cuts
+// that PHY, and on a board that keeps its own power latched on by the battery
+// the port stays dead until someone presses a button — see checkAutoSleep().
+// Default false.  This drains the pack when left on, so it is a debugging aid,
+// not a mode to live in.
+bool    stayAwake();
+void    setStayAwake(bool on);
+
 
 // ── Minimum recording threshold ──────────────────────────────────────────────
 // 0 = off (keep all recordings regardless of length)

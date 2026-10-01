@@ -5,6 +5,7 @@
 #include "ui.h"
 #include "draw.h"
 #include "notes.h"
+#include "record.h"
 #include "battery.h"
 #include "rtc.h"
 #include "../../logo_bitmap.h"
@@ -164,6 +165,39 @@ static void drawBatteryIcon(int x, int y, int bw, int bh, int pct, uint8_t color
   }
 }
 
+// ─── Charge status for screens with no battery row ─────────────────────────────
+// The idle screen draws its own bolt + battery + percentage, but the recording
+// screen has no battery row at all, so a long take gives no sign that the pack
+// is flat or that the USB cable is charging.  It gets a compact corner badge.
+//
+// Sampled once a second rather than per frame: readBatteryStatus() averages 16
+// ADC reads with a 2 ms delay each, so ~32 ms of blocking.  At the 10 Hz the
+// recording screen repaints that would stall the SD drain loop for a third of
+// every second and eat into the ring buffer's headroom.
+static BatteryStatus chargeStatus = { -1, false };
+static uint32_t     chargeSampledMs = 0;
+static uint32_t     chargeGen = 0;   // bumped when the badge would look different
+
+static void chargeStatusTick() {
+  uint32_t now = millis();
+  if (now - chargeSampledMs < 1000) return;
+  chargeSampledMs = now;
+  BatteryStatus s = readBatteryStatus();
+  if (s.percent != chargeStatus.percent || s.charging != chargeStatus.charging) {
+    chargeStatus = s;
+    chargeGen++;
+  }
+}
+
+// Top-left corner. The mic and its level arcs are centred at y=90 and reach
+// at most r=68, so everything above y=20 is clear of them.
+static void drawChargeStatus(int x, int y, uint8_t color) {
+  chargeStatusTick();
+  if (chargeStatus.percent < 0) return;   // ADC not ready / no battery fitted
+  if (chargeStatus.charging) { drawBolt(x, y); x += 14; }
+  drawBatteryIcon(x, y + 4, 18, 10, chargeStatus.percent, color);
+}
+
 void showIdle() {
   clearWhite();
   int  batt     = readBatteryPercent();
@@ -208,7 +242,37 @@ void showBatteryLow(int pct) {
 }
 
 // ─── Recording screen: animated microphone with sound arcs ───────────────────────────────────────────
-static float recCircleR = 24.0f;
+// The level meter is quantised rather than eased.  E-paper is bistable — the
+// image holds with no power at all and the whole cost of a repaint is paid in
+// the transition, ~0.3 s driving the panel.  The old code eased a float radius
+// on every call, so the picture differed on every tick even when the level was
+// unchanged, and the panel refreshed continuously.  A quantised step means
+// silence costs nothing and speech repaints only on a real level change.
+static const int METER_STEPS = 6;   // coarse on purpose; finer repaints more often
+static const int METER_HYST  = 6;   // level units; ~1/4 of a step
+static const int METER_R_MIN = 26, METER_R_MAX = 68;
+static int      meterStep      = 0;   // step the meter currently wants
+static int      meterDrawnStep = -1;  // step actually on the panel
+static uint32_t chargeDrawnGen = 0;
+
+// Returns the step the meter should show, updating meterStep.  The deadband is
+// what makes this worthwhile: a level sitting on a boundary would otherwise
+// flip back and forth on noise and repaint every tick, which is exactly the
+// behaviour this exists to remove.
+static int meterStepFor(int level) {
+  const int span = 152 / METER_STEPS;          // level units per step
+  int s = span ? level / span : 0;
+  if (s > METER_STEPS - 1) s = METER_STEPS - 1;
+  if (s < 0) s = 0;
+  if (s == meterStep) return s;
+  if (s > meterStep) {
+    if (level < (meterStep + 1) * span + METER_HYST) return meterStep;
+  } else {
+    if (level > meterStep * span - METER_HYST) return meterStep;
+  }
+  meterStep = s;
+  return s;
+}
 
 // Arcs closer than this would touch the 64 px mic (its cradle is 37 px wide).
 static const int MIC_CLEAR_R = 32;
@@ -223,31 +287,70 @@ static void drawSoundArcs(int cx, int micCy, int arcR) {
   fillRect(cx - arcR - 4, micCy + arcR - maskH + 2, 2*(arcR+4), maskH + 6, WHITE);
 }
 
-static void drawRecordingScreen(uint32_t elapsedMs, int level) {
-  (void)elapsedMs;
+// Returns the step it drew.  Drawing into the framebuffer is just RAM writes
+// and is cheap; driving the panel is what costs, and the caller decides
+// whether to do that.
+static int drawRecordingScreen(int level) {
+  int step = meterStepFor(level);
+  int arcR = METER_R_MIN +
+             (step * (METER_R_MAX - METER_R_MIN)) / (METER_STEPS - 1);
   clearWhite();
-  float target = 26.0f + (float)level * 42.0f / 152.0f;
-  if (target < 26.0f) target = 26.0f;
-  if (target > 68.0f) target = 68.0f;
-  float a = (target > recCircleR) ? 0.55f : 0.18f;
-  recCircleR += (target - recCircleR) * a;
-  int cx     = W / 2;
-  int micCy  = 90;
-  int arcR   = (int)(recCircleR + 0.5f);
+  int cx    = W / 2;
+  int micCy = 90;
   drawSoundArcs(cx, micCy, arcR);
   drawIcon(ICON_MIC_64, cx, micCy, BLACK);
+  drawChargeStatus(6, 6, BLACK);
+  return step;
 }
 
 void showRecording() {
-  recCircleR = 24.0f;
-  drawRecordingScreen(0, 0);
+  meterStep      = 0;
+  meterDrawnStep = -1;      // force the first live repaint through
+  drawRecordingScreen(0);
   refresh();
 }
 
 void showRecordingLive(uint32_t elapsedMs, int level) {
+  (void)elapsedMs;
   if (displayBusy()) return;
-  drawRecordingScreen(elapsedMs, level);
-  display->EPD_DisplayPartTrigger();
+  chargeStatusTick();
+  uint32_t gen  = chargeGen;
+  int      step = drawRecordingScreen(level);
+
+  // Nothing on the panel would differ, so don't pay for a transition.
+  if (step == meterDrawnStep && gen == chargeDrawnGen) return;
+  meterDrawnStep  = step;
+  chargeDrawnGen = gen;
+
+  // Partial only, no full-refresh promotion: a full pass on this screen is a
+  // visible whole-panel flash and a ~2 s stall in the SD drain loop, and the
+  // take already started from a clean panel.
+  refreshPartialOnly();
+}
+
+// ─── Always-on confirm ───────────────────────────────────────────────────────────────────────
+// Shown both to start always-on and to end it. In the "ending" case capture has
+// already stopped and the open note is already closed and indexed, so answering
+// "no" costs a restart and never a take.
+void showAlwaysOnConfirm(bool ending) {
+  clearWhite();
+  drawTitle("always on");
+  fillRoundRect(20, 70, 160, 68, 10, BLACK);
+  drawStrInBox(28, 78, 144, 20, ending ? "end always on?" : "start always on?", 1, WHITE);
+  // Two short lines rather than one long one: at scale 1 a combined
+  // "REC yes / PWR no" runs past the panel edge and gets clipped.
+  drawStrInBox(28, 104, 144, 18, "REC  yes", 1, WHITE);
+  drawStrInBox(28, 122, 144, 18, "PWR  no", 1, WHITE);
+  if (ending) {
+    drawStrC(100, 154, "notes kept", 1, BLACK);
+    char b[12];
+    snprintf(b, sizeof(b), "%u", (unsigned)g_aoStats.notes);
+    drawStrC(100, 174, b, 2, BLACK);
+  } else {
+    drawStrC(100, 156, "records only speech", 1, BLACK);
+    drawStrC(100, 176, "uses more battery", 1, BLACK);
+  }
+  refresh();
 }
 
 void showSaved(int num) {
@@ -564,7 +667,9 @@ void showSettings(int cursor) {
   clearWhite();
   drawTitle("settings");
 
-  const int y0 = 34, step = 23, boxH = 20;
+  // Eight rows have to fit under the title in 200 px: y0 + 7*step + boxH <= 200.
+  // At the old 23/20 the eighth row started at 195 and ran off the bottom.
+  const int y0 = 32, step = 21, boxH = 18, textDy = 4;
 
   for (int row = 0; row < SETTINGS_COUNT; row++) {
     bool active = (row == cursor);
@@ -575,33 +680,37 @@ void showSettings(int cursor) {
 
     switch (row) {
       case 0:
-        drawStr(28, y + 5, "sounds", 1, col);
-        drawStr(W - 70, y + 5, noteBuddySoundIsEnabled() ? "on" : "off", 1, col);
+        drawStr(28, y + textDy, "sounds", 1, col);
+        drawStr(W - 70, y + textDy, noteBuddySoundIsEnabled() ? "on" : "off", 1, col);
         break;
       case 1:
-        drawStr(28, y + 5, "transfer", 1, col);
+        drawStr(28, y + textDy, "transfer", 1, col);
         break;
       case 2:
-        drawStr(28, y + 5, "device", 1, col);
+        drawStr(28, y + textDy, "device", 1, col);
         break;
       case 3:
-        drawStr(28, y + 5, "phone", 1, col);
+        drawStr(28, y + textDy, "phone", 1, col);
         break;
       case 4:
-        drawStr(28, y + 5, "idle rec", 1, col);
-        drawStr(W - 70, y + 5, cfg::idleTouchRecord() ? "on" : "off", 1, col);
+        drawStr(28, y + textDy, "idle rec", 1, col);
+        drawStr(W - 70, y + textDy, cfg::idleTouchRecord() ? "on" : "off", 1, col);
         break;
       case 5: {
-        drawStr(28, y + 5, "min rec", 1, col);
+        drawStr(28, y + textDy, "min rec", 1, col);
         uint8_t mr = cfg::minRecSecs();
         char mrBuf[8];
         if (mr == 0) snprintf(mrBuf, sizeof(mrBuf), "off");
         else         snprintf(mrBuf, sizeof(mrBuf), "%ds", (int)mr);
-        drawStr(W - 70, y + 5, mrBuf, 1, col);
+        drawStr(W - 70, y + textDy, mrBuf, 1, col);
         break;
       }
       case 6:
-        drawStr(28, y + 5, "reset", 1, col);
+        drawStr(28, y + textDy, "stay awake", 1, col);
+        drawStr(W - 70, y + textDy, cfg::stayAwake() ? "on" : "off", 1, col);
+        break;
+      case 7:
+        drawStr(28, y + textDy, "reset", 1, col);
         break;
       default:
         break;
@@ -811,6 +920,24 @@ void redrawCurrentScreen() {
     case STATE_TAMAGOTCHI:  showTamagotchi();             break;
     default: break;
   }
+}
+
+void showPowerSweep(int step, const char* title, const char* detail, unsigned seconds) {
+  clearWhite();
+  drawHeader("power sweep", nullptr);
+  char info[32];
+  if (step) snprintf(info, sizeof(info), "step %d / 7", step);
+  else snprintf(info, sizeof(info), "return to idle: REC");
+  drawStrC(100, 42, info, 1, BLACK);
+  drawStrC(100, 72, title, 1, BLACK);
+  drawStrC(100, 101, detail, 1, BLACK);
+  if (step) {
+    snprintf(info, sizeof(info), "%u seconds", seconds);
+    drawStrC(100, 132, info, 1, BLACK);
+    drawStrC(100, 158, "USB + EPD off", 1, BLACK);
+    drawStrC(100, 181, "read meter after 5s", 1, BLACK);
+  }
+  forceFullRefresh();
 }
 
 void serviceDisplay() {

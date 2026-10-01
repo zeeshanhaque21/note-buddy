@@ -11,6 +11,7 @@
 #include "src/app/phone_link.h"
 #include "src/app/rtc.h"
 #include "src/app/ui.h"
+#include "src/app/record.h"
 
 #include <functional>
 #include <string>
@@ -29,8 +30,13 @@ char tags[20][32];
 int tagCount = 0;
 
 static uint32_t simBatteryMv = 1950;  // divided rail: 3.9 V battery
-uint32_t millis() { return 0; }
+// Virtual clock. Frozen at 0 originally; screens that throttle on millis()
+// (the charge-status badge samples once a second) now advance it by hand so a
+// fresh value is sampled at the top of each screen.
+static uint32_t simClockMs = 0;
+uint32_t millis() { return simClockMs; }
 uint32_t analogReadMilliVolts(int) { return simBatteryMv; }
+SerialStub Serial;
 
 SDMMCFS SD_MMC;
 File SDMMCFS::open(const char*) {
@@ -55,7 +61,10 @@ String rtcUtcIso() { return "2026-09-26T10:30:00Z"; }
 namespace cfg {
 bool idleTouchRecord() { return true; }
 uint8_t minRecSecs() { return 2; }
+bool stayAwake() { return true; }
 }  // namespace cfg
+
+AlwaysOnStats g_aoStats;
 
 namespace phonelink {
 static LinkState simLink{true, false, false, "", "NoteBuddy-EEC8", 1, 0};
@@ -83,10 +92,14 @@ int main() {
 
   std::vector<std::pair<std::string, std::function<void()>>> screens = {
     {"01-idle", [] { showIdle(); }},
-    {"02-idle-charging", [] { simBatteryMv = 2200; showIdle(); simBatteryMv = 1950; }},
+    // A pack on USB rests at ~4.20 V under CC/CV, which is the case the old
+    // >4.30 V heuristic missed.  Plugging USB in, not the rail voltage, is what
+    // should light the bolt.
+    {"02-idle-charging", [] { Serial.plugged = true; simBatteryMv = 2100; showIdle(); Serial.plugged = false; simBatteryMv = 1950; }},
     {"03-battery-low", [] { showBatteryLow(8); }},
-    {"04-recording", [] { showRecording(); }},
-    {"05-recording-loud", [] { for (int i = 0; i < 8; i++) showRecordingLive(1000, 120); }},
+    {"04-recording", [] { simClockMs += 60000; showRecording(); }},
+    {"05-recording-loud", [] { simClockMs += 60000; for (int i = 0; i < 8; i++) { simClockMs += 200; showRecordingLive(1000, 120); } }},
+    {"05b-recording-charging", [] { Serial.plugged = true; simBatteryMv = 2100; simClockMs += 60000; for (int i = 0; i < 8; i++) { simClockMs += 200; showRecordingLive(1000, 120); } Serial.plugged = false; simBatteryMv = 1950; }},
     {"06-saved", [] { showSaved(16); }},
     {"07-tag-select", [] { showTagSelect(1); }},
     {"08-menu-notes", [] { showMenu(0); }},
@@ -124,6 +137,14 @@ int main() {
     {"39-erase-done", [] { showDeleteAllDone(false); }},
     {"40-usb", [] { showUsbMsc(); }},
     {"41-pet", [] { showTamagotchi(); }},
+    {"31b-settings-stayawake", [] { showSettings(6); }},
+    {"42-alwayson-start", [] { showAlwaysOnConfirm(false); }},
+    {"43-alwayson-end", [] { g_aoStats.notes = 7; showAlwaysOnConfirm(true); }},
+    {"44-power-awake", [] { showPowerSweep(1, "awake 240 MHz", "audio on / BLE off", 60); }},
+    {"45-power-speech", [] { showPowerSweep(4, "always-on speech", "speak continuously", 60); }},
+    {"46-power-sleep", [] { showPowerSweep(7, "deep sleep", "auto wake at end", 60); }},
+    {"47-power-done", [] { showPowerSweep(0, "sweep complete", "USB restored", 0); }},
+    {"48-power-ble", [] { showPowerSweep(6, "BLE advertising", "audio off / no phone", 60); }},
   };
   for (auto& s : screens) {
     display->EPD_Clear();

@@ -4,7 +4,9 @@
 #include "../../types.h"
 #include "record.h"
 #include "wav_header.h"
+#include "segmenter.h"
 #include "SD_MMC.h"
+#include "esp_vfs_fat.h"
 #include "esp_heap_caps.h"
 #include "notes.h"
 #include "ui.h"
@@ -26,6 +28,17 @@ volatile bool g_stopRecording = false;
 // Set true when record() discards a note for being under the min-rec threshold.
 // Cleared at the start of every record() call so stale state never lingers.
 bool g_lastRecTooShort = false;
+RecError g_lastRecError = REC_ERR_NONE;
+
+// Free bytes on the card, or UINT64_MAX when it cannot be determined.  The core
+// FS class exposes no free-space API, so this goes to the VFS layer directly.
+// Walking the FAT gets slower with every note on the card, so this is called
+// once per recording rather than per frame.
+static uint64_t sdFreeBytes() {
+  uint64_t total = 0, freeb = 0;
+  if (esp_vfs_fat_info("/sdcard", &total, &freeb) != ESP_OK) return UINT64_MAX;
+  return freeb;
+}
 
 // Note Buddy: audio capture (producer) and SD-write (consumer) run on separate
 // cores connected by a PSRAM ring buffer. The producer keeps draining the I2S
@@ -34,6 +47,8 @@ struct RecCtx {
   RingbufHandle_t   ring;
   volatile bool     running;
   volatile bool     finished;
+  volatile uint32_t dropped;     // chunks the ring could not take
+  volatile uint32_t writeFails;  // SD writes that came back short
 };
 
 static void recProducerTask(void* arg) {
@@ -46,7 +61,13 @@ static void recProducerTask(void* arg) {
     while (ctx->running) {
       audio_playback_read((void*)sbuf, REC_BUF);
       for (int i = 0; i < monoSamples; i++) mbuf[i] = sbuf[i * 2];
-      xRingbufferSend(ctx->ring, mbuf, monoSamples * 2, pdMS_TO_TICKS(1000));
+      // A full ring means the drain stalled longer than REC_SEND_TIMEOUT_MS.
+      // Count it rather than drop it silently — a take with gaps in it should
+      // say so on the serial log, not look like a clean recording.
+      if (xRingbufferSend(ctx->ring, mbuf, monoSamples * 2,
+                          pdMS_TO_TICKS(REC_SEND_TIMEOUT_MS)) != pdTRUE) {
+        ctx->dropped++;
+      }
     }
   }
 
@@ -72,8 +93,29 @@ static void writeHeader(File& f, uint32_t dataBytes) {
 
 bool record() {
   g_lastRecTooShort = false;   // clear stale state from any previous call
+  g_lastRecError    = REC_ERR_NONE;
 
-  int num = nextNoteNumber();
+  // Refuse up front rather than starting a take that cannot finish.  A note
+  // needs a 44-byte header plus room to grow, and the error has to name the
+  // cause — a full card and a card that fell off the bus are not the same
+  // thing to the person holding it.
+  const uint64_t freeb = sdFreeBytes();
+  if (freeb != UINT64_MAX && freeb < REC_MIN_FREE_BYTES) {
+    g_lastRecError = REC_ERR_NO_ROOM;
+    Serial.printf("[Rec] refused: %llu bytes free, need %llu\n",
+                  (unsigned long long)freeb, (unsigned long long)REC_MIN_FREE_BYTES);
+    return false;
+  }
+
+  // Claimed and committed before the file is opened.  A number is spent even
+  // if the take is abandoned, which is the point: deriving it from the index
+  // meant a note that was written but never indexed handed its number back and
+  // the next recording overwrote it.
+  uint32_t seed = 1;
+  for (int i = 0; i < (int)noteIndex.size(); i++) {
+    if ((uint32_t)noteIndex[i].num >= seed) seed = (uint32_t)noteIndex[i].num + 1;
+  }
+  int num = cfg::claimNoteNumber(seed);
   char path[64]; snprintf(path, sizeof(path), "%s/note_%03d.wav", NOTES_DIR, num);
   Serial.printf("[Rec] %s\n", path);
 
@@ -85,8 +127,10 @@ bool record() {
   RecCtx ctx;
   ctx.ring = xRingbufferCreateWithCaps(REC_RING_LEN, RINGBUF_TYPE_BYTEBUF, MALLOC_CAP_SPIRAM);
   if (!ctx.ring) { f.close(); return false; }
-  ctx.running  = true;
-  ctx.finished = false;
+  ctx.running    = true;
+  ctx.finished   = false;
+  ctx.dropped    = 0;
+  ctx.writeFails = 0;
 
   TaskHandle_t producer = NULL;
   // Stack 6144 bytes: producer itself is lean (loop + ring send), but
@@ -104,6 +148,10 @@ bool record() {
   bool     btnWasDown  = false;
   uint32_t btnDownAt   = 0;
 
+  // Set when the card stops accepting data, so the take ends as a failure
+  // instead of finishing as a short file that looks fine.
+  bool cardFailed = false;
+
   auto drain = [&](TickType_t wait) -> bool {
     size_t got = 0;
     void* item = xRingbufferReceive(ctx.ring, &got, wait);
@@ -113,12 +161,24 @@ bool record() {
     for (int i = 0; i < ns; i++) { int a = abs(sp[i]); if (a > recPeak) recPeak = a; }
     size_t written = f.write((uint8_t*)item, got);
     vRingbufferReturnItem(ctx.ring, item);
+    // A short write means the card is full, locked, or falling off the bus.
+    // Retrying cannot help, so count it and let the loop wind the take up.
+    // Ask the VFS which it was, so the UI can say "SD FULL" rather than a
+    // blanket failure — the fix for those is completely different.
+    if (written != got) {
+      ctx.writeFails++;
+      cardFailed = true;
+      if (g_lastRecError == REC_ERR_NONE) {
+        g_lastRecError = (sdFreeBytes() < 64ULL * 1024ULL) ? REC_ERR_CARD_FULL
+                                                          : REC_ERR_CARD_IO;
+      }
+    }
     totalMono += written;
     return true;
   };
 
   uint32_t lastUi = 0, lastHdr = 0;
-  while (!g_stopRecording && (millis() - t0 < MAX_REC_MS)) {
+  while (!g_stopRecording && !cardFailed && (millis() - t0 < MAX_REC_MS)) {
     drain(pdMS_TO_TICKS(40));
 
     uint32_t now = millis();
@@ -156,6 +216,14 @@ bool record() {
 
   vRingbufferDeleteWithCaps(ctx.ring);
 
+  // A take that lost chunks to a stalled drain, or that hit a card which
+  // stopped accepting writes, is not a clean recording.  Say so on the log —
+  // on hardware there is no other way to tell a silent gap from a quiet room.
+  if (ctx.dropped || ctx.writeFails) {
+    Serial.printf("[Rec] IMPAIRED: %lu chunks dropped (ring full), %lu short SD writes\n",
+                  (unsigned long)ctx.dropped, (unsigned long)ctx.writeFails);
+  }
+
   // ── Min-rec threshold ────────────────────────────────────────────────────
   // When minRecSecs() == 0 the feature is off — keep every recording.
   // When > 0, discard recordings shorter than that many seconds.
@@ -175,12 +243,219 @@ bool record() {
     }
   }
 
+  // The header still has to be rewritten even on the failure path: the file is
+  // on the card, and repairWavHeaders() would otherwise have to guess its
+  // length from the file size at next boot.
   writeHeader(f, totalMono);
   f.close();
 
   lastRecNum = num;
-  Serial.printf("[Rec] done: %lu bytes\n", (unsigned long)totalMono);
+
+  // The note becomes visible HERE, when the audio is on the card — not when
+  // someone later picks a tag for it.  It used to be added to index.csv only by
+  // saveTag() at the tag screen, so leaving that screen any other way (long
+  // press, reset) left a full recording orphaned on the SD card: invisible in
+  // the list, unreachable by the phone, and its number handed to the next take.
+  // The tag is optional metadata that the phone can fill in later.
+  indexNewNote(num);
+  Serial.printf("[Rec] done: %lu bytes (indexed as note_%03d)\n",
+                (unsigned long)totalMono, num);
+
+  // A card that stopped accepting writes leaves a truncated WAV behind.  It
+  // stays indexed — the take has a hole in it but it is a real recording — and
+  // record() reports failure so the UI does not claim it saved cleanly.
+  if (cardFailed) return false;
   return totalMono > 1000;
+}
+
+// ---------------------------------------------------------------------------
+// Always-on capture
+// ---------------------------------------------------------------------------
+//
+// The decision — which frames to keep and where a note ends — lives entirely in
+// Segmenter, which is pure and host-tested. This is the plumbing around it.
+//
+// The frame grid is the load-bearing detail. The ring hands back 4 KB chunks
+// (128 ms), which is not a multiple of the 100 ms VAD frame, so samples are
+// accumulated and the decision is taken on frame boundaries. Dropped frames are
+// never written: on a typical day most of the wall clock is silence, and
+// writing that is what drains the battery.
+
+static const int AO_FRAME_SAMPLES = SAMPLE_RATE / 10;   // 1600 = 100 ms
+static const int AO_FRAME_BYTES   = AO_FRAME_SAMPLES * 2;
+static const int AO_PRE_ROLL      = 4;                  // 400 ms of audio
+
+static int16_t s_aoFrame[AO_FRAME_SAMPLES];
+static int16_t s_aoOut[AO_FRAME_SAMPLES];
+static int16_t s_aoPre[AO_PRE_ROLL][AO_FRAME_SAMPLES];
+static int     s_aoPreFill = 0;
+
+// Live state, so the exit path can close an open note from anywhere.
+static File            s_aoFile;
+static volatile bool   s_aoOpen = false;
+static volatile int    s_aoLastNum = 0;
+static volatile uint32_t s_aoBytes = 0;
+static volatile bool   s_aoStop = false;
+static RecError        s_aoError = REC_ERR_NONE;
+AlwaysOnStats g_aoStats;
+
+static void aoCloseNote() {
+  if (!s_aoOpen) return;
+  s_aoOpen = false;
+  writeHeader(s_aoFile, s_aoBytes);
+  s_aoFile.close();
+  if (s_aoBytes > 1000) {
+    indexNewNote(s_aoLastNum);
+    lastRecNum = s_aoLastNum;
+    Serial.printf("[AO] note_%03d closed: %lu bytes\n", s_aoLastNum, (unsigned long)s_aoBytes);
+    g_aoStats.notes++;
+  } else {
+    char junk[64];
+    snprintf(junk, sizeof(junk), "%s/note_%03d.wav", NOTES_DIR, s_aoLastNum);
+    SD_MMC.remove(junk);
+    Serial.printf("[AO] note_%03d discarded: %lu bytes\n", s_aoLastNum, (unsigned long)s_aoBytes);
+  }
+  g_aoStats.recording = 0;
+  s_aoBytes = 0;
+}
+
+static bool aoOpenNote() {
+  uint32_t seed = 1;
+  for (int i = 0; i < (int)noteIndex.size(); i++) {
+    if ((uint32_t)noteIndex[i].num >= seed) seed = (uint32_t)noteIndex[i].num + 1;
+  }
+  const int num = cfg::claimNoteNumber(seed);
+  char path[64];
+  snprintf(path, sizeof(path), "%s/note_%03d.wav", NOTES_DIR, num);
+  s_aoFile = SD_MMC.open(path, FILE_WRITE);
+  if (!s_aoFile) {
+    s_aoError = (sdFreeBytes() < 64ULL * 1024ULL) ? REC_ERR_CARD_FULL : REC_ERR_CARD_IO;
+    return false;
+  }
+  s_aoLastNum = num;
+  s_aoBytes = 0;
+  writeHeader(s_aoFile, 0);
+  s_aoOpen = true;
+  g_aoStats.recording = 1;
+  Serial.printf("[AO] note_%03d open\n", num);
+  return true;
+}
+
+void alwaysOnRequestStop() { s_aoStop = true; }
+bool alwaysOnRunning()     { return g_aoStats.running; }
+bool alwaysOnRecording()   { return g_aoStats.recording; }
+
+/**
+ * Runs until alwaysOnRequestStop(). Blocking, like record(): the main loop is
+ * not serviced while this is going, so the confirm screen is drawn before
+ * entering rather than from in here.
+ */
+bool recordAlways(uint32_t maxDurationMs) {
+  g_lastRecError = REC_ERR_NONE;
+  s_aoError = REC_ERR_NONE;
+  s_aoPreFill = 0;
+  s_aoStop = false;
+  memset((void*)&g_aoStats, 0, sizeof(g_aoStats));
+  g_aoStats.running = 1;
+
+  RecCtx ctx;
+  ctx.ring = xRingbufferCreateWithCaps(REC_RING_LEN, RINGBUF_TYPE_BYTEBUF, MALLOC_CAP_SPIRAM);
+  if (!ctx.ring) { g_aoStats.running = 0; return false; }
+  ctx.running = true; ctx.finished = false; ctx.dropped = 0; ctx.writeFails = 0;
+
+  TaskHandle_t producer = NULL;
+  if (xTaskCreatePinnedToCore(recProducerTask, "recprod", 6144, &ctx, 6, &producer, 0) != pdPASS) {
+    vRingbufferDeleteWithCaps(ctx.ring);
+    g_aoStats.running = 0;
+    return false;
+  }
+
+  Segmenter seg;
+  int frameFill = 0;
+  int peak = 0;
+  const uint32_t t0 = millis();
+  uint32_t lastSec = 0;
+  // Any button raises the confirm. The capture loop blocks the main loop, so it
+  // has to notice the press itself and hand back to the UI with the note
+  // already closed — never drop a take on the way to asking.
+  bool recDown = false, pwrDown = false;
+
+  while (!s_aoStop && s_aoError == REC_ERR_NONE &&
+         (!maxDurationMs || millis() - t0 < maxDurationMs)) {
+    const bool recNow = digitalRead(BTN_REC) == LOW;
+    const bool pwrNow = digitalRead(BTN_PWR) == LOW;
+    if ((recNow && !recDown) || (pwrNow && !pwrDown)) { s_aoStop = true; break; }
+    recDown = recNow;
+    pwrDown = pwrNow;
+
+    size_t got = 0;
+    void* item = xRingbufferReceive(ctx.ring, &got, pdMS_TO_TICKS(60));
+    if (!item) continue;
+    const int16_t* sp = (const int16_t*)item;
+    const int ns = got / 2;
+    int used = 0;
+    while (used < ns) {
+      const int take = min(AO_FRAME_SAMPLES - frameFill, ns - used);
+      memcpy(&s_aoFrame[frameFill], sp + used, take * 2);
+      for (int i = 0; i < take; i++) { int a = abs(sp[used + i]); if (a > peak) peak = a; }
+      frameFill += take;
+      used += take;
+      if (frameFill < AO_FRAME_SAMPLES) continue;
+
+      for (int i = 0; i < AO_FRAME_SAMPLES; i++) s_aoOut[i] = s_aoFrame[i];
+      int level = (int)((long)peak * 152L * 3L / 32767L);
+      if (level > 152) level = 152;
+      g_aoStats.level = level;
+
+      bool keep = false;
+      Segmenter::Event ev = seg.push(level, keep);
+
+      if (ev == Segmenter::EV_SEGMENT_OPEN) {
+        if (!aoOpenNote()) break;
+        for (int i = 0; i < s_aoPreFill; i++) {
+          if (s_aoFile.write((uint8_t*)s_aoPre[i], AO_FRAME_BYTES) != (size_t)AO_FRAME_BYTES) {
+            s_aoError = REC_ERR_CARD_IO;
+            break;
+          }
+          s_aoBytes += AO_FRAME_BYTES;
+        }
+        s_aoPreFill = 0;
+      } else if (ev == Segmenter::EV_SEGMENT_LAST) {
+        aoCloseNote();
+      }
+
+      if (keep && s_aoOpen && s_aoError == REC_ERR_NONE) {
+        if (s_aoFile.write((uint8_t*)s_aoOut, AO_FRAME_BYTES) != (size_t)AO_FRAME_BYTES) {
+          s_aoError = (sdFreeBytes() < 64ULL * 1024ULL) ? REC_ERR_CARD_FULL : REC_ERR_CARD_IO;
+        }
+        s_aoBytes += AO_FRAME_BYTES;
+      }
+
+      memcpy(s_aoPre[s_aoPreFill < AO_PRE_ROLL ? s_aoPreFill : AO_PRE_ROLL - 1],
+             s_aoOut, sizeof(s_aoOut));
+      if (s_aoPreFill < AO_PRE_ROLL) s_aoPreFill++;
+
+      frameFill = 0;
+      peak = 0;
+      g_aoStats.keptBytes = s_aoBytes;
+    }
+    vRingbufferReturnItem(ctx.ring, item);
+    g_aoStats.droppedFrames = ctx.dropped;
+
+    const uint32_t now = millis();
+    if (now - lastSec >= 1000) {
+      lastSec = now;
+      g_aoStats.seconds = (now - t0) / 1000;
+    }
+  }
+
+  ctx.running = false;
+  while (!ctx.finished) vTaskDelay(pdMS_TO_TICKS(5));
+  vRingbufferDeleteWithCaps(ctx.ring);
+  aoCloseNote();
+  g_aoStats.running = 0;
+  g_lastRecError = s_aoError;
+  return s_aoError == REC_ERR_NONE;
 }
 
 // Boot repair: a power cut mid-recording leaves the RIFF/data sizes stale (or

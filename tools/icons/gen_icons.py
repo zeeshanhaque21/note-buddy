@@ -17,6 +17,8 @@ import re
 import resvg_py
 from PIL import Image, ImageDraw, ImageFont
 
+import speechbuddy
+
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 LUCIDE = HERE / "lucide"
@@ -155,8 +157,9 @@ def main() -> None:
         arr = f"ICON_{cname}_BITS"
         parts.append(c_array(arr, pack(img)))
         parts.append(f"static const IconBitmap ICON_{cname} = {{ {size}, {size}, {arr} }};\n\n")
-    # The mascot for the idle screen (the sleep logo draws a large one).
-    img = buddy(38, 42, 3, 2)
+    # The idle-screen mascot: the brand mark reduced to a silhouette, because the
+    # panel has no colour (see speechbuddy.py for why it lives in its own file).
+    img = speechbuddy.speechbuddy(38, 42)
     previews.append(("BUDDY", img))
     parts.append(c_array("ICON_BUDDY_BITS", pack(img)))
     parts.append(f"static const IconBitmap ICON_BUDDY = {{ {img.size[0]}, {img.size[1]}, ICON_BUDDY_BITS }};\n\n")

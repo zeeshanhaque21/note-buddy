@@ -28,6 +28,15 @@ uint32_t analogReadMilliVolts(int pin);
 #define pdMS_TO_TICKS(ms) (ms)
 inline void vTaskDelay(uint32_t) {}
 
+// The simulator models the USB-CDC plug state, because isBatteryCharging()
+// reads Serial.isPlugged() as well as the battery rail.
+struct SerialStub {
+  bool plugged = false;
+  bool isPlugged() const { return plugged; }
+};
+extern SerialStub Serial;
+
+
 class String {
  public:
   String() = default;

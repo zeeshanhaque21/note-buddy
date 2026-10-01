@@ -5,6 +5,7 @@
 #include "WiFiClientSecure.h"
 #include <WebServer.h>
 #include <vector>
+#include <stdlib.h>   // abort() for the COREDUMP_SELF_TEST panic trigger
 #include "driver/i2c_master.h"
 #include "esp_heap_caps.h"
 
@@ -48,6 +49,7 @@ extern "C" {
 #include "src/app/touch.h"
 #include "src/app/pet.h"
 #include "src/app/phone_link.h"
+#include "src/app/power_sweep.h"
 
 // All pin, timing, path and threshold constants live in config.h.
 
@@ -121,8 +123,14 @@ void startRecordFlow() {
   noteBuddySoundSetEnabled(true);
 
   if (!recOk) {
+    // Name the cause. "REC FAIL" told someone whose card was full nothing
+    // they could act on.
     if (g_lastRecTooShort) {
       showError("TOO SHORT");
+    } else if (g_lastRecError == REC_ERR_CARD_FULL || g_lastRecError == REC_ERR_NO_ROOM) {
+      showError("SD FULL");
+    } else if (g_lastRecError == REC_ERR_CARD_IO) {
+      showError("SD ERROR");
     } else {
       showError("REC FAIL");
     }
@@ -137,13 +145,27 @@ void startRecordFlow() {
   state = STATE_SAVED;
   showSaved(lastRecNum);
   // Let the phone know a fresh note is waiting: advertise for 5 minutes and
-  // notify Status.  Non-blocking; do not delay the tag screen for it.
+  // notify Status.  Non-blocking.
   phonelink::notifyNoteSaved();
+  // No tag screen.  record() already indexed the note, so leaving this screen
+  // can no longer orphan it — which is exactly what a long press used to do.
   delay(900);
+  return;
+}
 
-  tagCursor = min(2, max(tagCount - 1, 0));
-  state = STATE_TAG_SELECT;
-  showTagSelect(tagCursor);
+// Always-on capture.  The capture loop blocks loop() just as record() does, so
+// it polls the buttons itself and returns as soon as one is pressed — with the
+// open note already closed and indexed.  The confirm is asked afterwards, which
+// is why a mis-press cannot cost a take.
+void startAlwaysOnFlow() {
+  state = STATE_RECORDING;
+  showRecording();
+  noteBuddySoundSetEnabled(false);
+  recordAlways();
+  noteBuddySoundSetEnabled(true);
+
+  state = STATE_ALWAYS_ON_CONFIRM;
+  showAlwaysOnConfirm(true);
 }
 
 void startSyncFlow() {
@@ -261,7 +283,10 @@ extern "C" bool verifyRollbackLater() { return true; }
 
 // ─── Setup ──────────────────────────────────────────────────────────────────────────────────────
 void setup() {
+
   keepBatteryPowerOn();
+
+  const bool sweepReturned = powerSweepBoot();
 
   Serial.begin(115200);
   delay(300);
@@ -299,8 +324,8 @@ void setup() {
   wokeFromUltraSleep  = (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1);
   delay(50);
 
-  wakeToMenuRequested = (wokeFromUltraSleep && digitalRead(BTN_PWR) == LOW);
-  wakeToRecRequested  = (wokeFromUltraSleep && digitalRead(BTN_REC) == LOW);
+  wakeToMenuRequested = (!sweepReturned && wokeFromUltraSleep && digitalRead(BTN_PWR) == LOW);
+  wakeToRecRequested  = (!sweepReturned && wokeFromUltraSleep && digitalRead(BTN_REC) == LOW);
 
   resetActivity();
 
@@ -335,7 +360,9 @@ void setup() {
 
   phonelink::begin();
 
-  if (wakeToMenuRequested) {
+  if (powerSweepShowResult()) {
+    state = STATE_SAVED; // any button returns to idle without starting a take
+  } else if (wakeToMenuRequested) {
     menuCursor = 0;
     state = STATE_MENU;
     showMenu(menuCursor);
@@ -410,9 +437,65 @@ void handleSerialConfig() {
         cfg::githubBranch().c_str(), cfg::githubDir().c_str(),
         cfg::githubToken().length() ? "set" : "(none)",
         cfg::githubEnabled(), cfg::githubAiEnrich(), cfg::hasGithub());
+      // Device-side state, so "is it charging" and "will it stay reachable"
+      // can be answered over serial without guessing from the hardware.
+      BatteryStatus bs = readBatteryStatus();
+      Serial.printf("[cfg] battery=%d%% charging=%d plug=%d stayawake=%d idlerec=%d minrec=%u\n",
+        bs.percent, (int)bs.charging, (int)Serial.isPlugged(),
+        (int)cfg::stayAwake(), (int)cfg::idleTouchRecord(),
+        (unsigned)cfg::minRecSecs());
     } else if (line == "RESET") {
       cfg::factoryReset();
       Serial.println("[cfg] factory reset done");
+    } else if (line == "POWERRESULT") {
+      powerSweepPrintResult();
+    } else if (line == "POWERSWEEP") {
+      line = "";
+      runPowerSweep();
+      return;
+    } else if (line.startsWith("POWERSWEEP=")) {
+      const String seconds = line.substring(11);
+      bool valid = seconds.length() > 0 && seconds.length() <= 3;
+      for (unsigned i = 0; i < seconds.length(); ++i)
+        if (seconds[i] < '0' || seconds[i] > '9') valid = false;
+      line = "";
+      if (valid) runPowerSweep(seconds.toInt());
+      else Serial.println("[power] use POWERSWEEP=10..300");
+      return;
+    } else if (line == "OFF") {
+      // Power-measurement helper: drop the VBAT latch exactly like a long
+      // PWR press. Only useful on USB (VSYS keeps the MCU alive to print
+      // this and take the latch low); on battery alone this cuts power
+      // immediately and the ack below never goes out.
+      Serial.println("[cfg] powering off (latch drop)");
+      Serial.flush();
+      delay(100);
+      board.VBAT_POWER_OFF();
+    } else if (line.startsWith("CPU=")) {
+      // Power-measurement helper: switch CPU/APB clock at runtime so the
+      // always-on floor can be compared at 240 vs 80 MHz without a reflash.
+      // setCpuFrequencyMhz() only accepts the SoC's valid steps; an invalid
+      // value is a silent no-op in the core, so report back what actually
+      // took rather than assuming the request worked.
+      uint32_t mhz = (uint32_t)line.substring(4).toInt();
+      bool ok = setCpuFrequencyMhz(mhz);
+      Serial.printf("[cfg] setCpuFrequencyMhz(%u) -> %s, now %u MHz\n",
+        (unsigned)mhz, ok ? "ok" : "rejected", (unsigned)getCpuFrequencyMhz());
+    } else if (line == "EPDOFF") {
+      // Power-measurement helper: gate the e-paper rail exactly as sleep
+      // does. The panel holds its last image with no power, so this is
+      // visually silent - only the meter should move.
+      board.POWEER_EPD_OFF();
+      Serial.println("[cfg] EPD rail off");
+    } else if (line == "EPDON") {
+      board.POWEER_EPD_ON();
+      Serial.println("[cfg] EPD rail on");
+    } else if (line.startsWith("STAYAWAKE=")) {
+      // Power-measurement helper: flip the same NVS flag the Settings menu
+      // toggles, so the deep-sleep-vs-awake sweep doesn't need a button trip.
+      bool on = line.substring(10).toInt() != 0;
+      cfg::setStayAwake(on);
+      Serial.printf("[cfg] stayAwake=%d\n", (int)cfg::stayAwake());
 #ifdef PHONE_LINK_INSECURE_TEST
     } else if (line == "testnote") {
       synthTestNote();
@@ -420,11 +503,19 @@ void handleSerialConfig() {
       uint32_t pk = phonelink::enterPairingMode();
       Serial.printf("[phone] pairing mode passkey=%06u\n", (unsigned)pk);
 #endif
+#ifdef COREDUMP_SELF_TEST
+    } else if (line == "CRASHTEST") {
+      // Test builds only: prove the coredump partition actually receives a dump.
+      // Guarded by COREDUMP_SELF_TEST so this never exists in shipped firmware.
+      Serial.println("[cfg] CRASHTEST: panicking on purpose");
+      delay(200);
+      abort();
+#endif
     } else {
 #ifdef PHONE_LINK_INSECURE_TEST
-      Serial.println("[cfg] cmds: SSID= PASS= KEY= GHREPO= GHBRANCH= GHDIR= GHTOKEN= GHON GHOFF SHOW RESET testnote PAIR");
+      Serial.println("[cfg] cmds: SSID= PASS= KEY= GHREPO= GHBRANCH= GHDIR= GHTOKEN= GHON GHOFF SHOW RESET OFF CPU= EPDOFF EPDON STAYAWAKE= testnote PAIR");
 #else
-      Serial.println("[cfg] cmds: SSID= PASS= KEY= GHREPO= GHBRANCH= GHDIR= GHTOKEN= GHON GHOFF SHOW RESET");
+      Serial.println("[cfg] cmds: SSID= PASS= KEY= GHREPO= GHBRANCH= GHDIR= GHTOKEN= GHON GHOFF SHOW RESET OFF CPU= EPDOFF EPDON STAYAWAKE=");
 #endif
     }
     line = "";
@@ -437,7 +528,14 @@ void handleSerialConfig() {
 // phone-link list/download/ack/delete flow can be tested with no button press.
 #ifdef PHONE_LINK_INSECURE_TEST
 static void synthTestNote() {
-  int num = nextNoteNumber();
+  // Claimed, like every other note: deriving it from the index meant a test
+  // note could take the number of a note that was written but never indexed,
+  // and the two would clobber each other.
+  uint32_t seed = 1;
+  for (int i = 0; i < (int)noteIndex.size(); i++) {
+    if ((uint32_t)noteIndex[i].num >= seed) seed = (uint32_t)noteIndex[i].num + 1;
+  }
+  int num = cfg::claimNoteNumber(seed);
   char path[64];
   snprintf(path, sizeof(path), "%s/note_%03d.wav", NOTES_DIR, num);
 
@@ -887,6 +985,20 @@ static bool handleTouch() {
 // ─── Main loop ────────────────────────────────────────────────────────────────────────────────────
 void loop() {
   handleSerialConfig();
+#ifdef COREDUMP_SELF_TEST
+  // Test builds only: panic on a timer so the coredump path can be proved
+  // without depending on a serial command landing at exactly the right moment
+  // (opening the CDC port resets the chip, so that is a race).  Test-only.
+  {
+    static uint32_t crashAtMs = 0;
+    if (crashAtMs == 0) crashAtMs = millis() + COREDUMP_SELF_TEST_MS;
+    if ((int32_t)(millis() - crashAtMs) >= 0) {
+      Serial.println("[crashtest] abort() on purpose");
+      delay(300);
+      abort();
+    }
+  }
+#endif
   serviceDisplay();
   phonelink::loop();
   phonelink::loopSelfTest();   // OTA rollback: mark valid after the boot self-test
@@ -912,7 +1024,11 @@ void loop() {
   ButtonEvent pwrEv = pollButton(BTN_PWR, true);
 
   if (state == STATE_IDLE) {
-    if (recEv == EV_SINGLE || recEv == EV_LONG) startRecordFlow();
+    if (recEv == EV_SINGLE) startRecordFlow();
+    // Long-press opens always-on. A long press rather than a menu tile because
+    // the 2x3 grid has no room for a seventh, and because starting always-on
+    // is a commitment worth not making by accident.
+    if (recEv == EV_LONG) { state = STATE_ALWAYS_ON_START; showAlwaysOnConfirm(false); }
     if (pwrEv == EV_SINGLE) {
       menuCursor = 0;
       state = STATE_MENU;
@@ -921,20 +1037,55 @@ void loop() {
     checkBatteryWarning();
     return;
   }
+  if (state == STATE_ALWAYS_ON_START) {
+    if (recEv == EV_SINGLE) startAlwaysOnFlow();
+    if (pwrEv == EV_SINGLE) { state = STATE_IDLE; showIdle(); }
+    return;
+  }
 
   if (state == STATE_RECORDING) {
     if (recEv == EV_SINGLE || recEv == EV_LONG) g_stopRecording = true;
     return;
   }
 
-  if (state == STATE_SAVED || state == STATE_TAG_SELECT) {
+  // Reached only after always-on capture has already stopped and closed its
+  // note. Both answers are safe: "no" resumes capture, "yes" is already done.
+  if (state == STATE_ALWAYS_ON_CONFIRM) {
+    if (recEv == EV_SINGLE || pwrEv == EV_SINGLE) {
+      if (recEv == EV_SINGLE) {
+        state = STATE_IDLE;
+        showIdle();
+        Serial.printf("[AO] ended after %us, %u notes\n",
+                      (unsigned)g_aoStats.seconds, (unsigned)g_aoStats.notes);
+      } else {
+        startAlwaysOnFlow();
+      }
+    }
+    return;
+  }
+
+  if (state == STATE_SAVED) {
+    // The note is already indexed and on the card, so any button simply leaves.
+    // Nothing here can lose a recording, which is the point — this screen used
+    // to be the only place a note was added to the index, so leaving it the
+    // "wrong" way orphaned a finished take.
+    if (recEv == EV_SINGLE || pwrEv == EV_SINGLE ||
+        recEv == EV_LONG  || pwrEv == EV_LONG) {
+      state = STATE_IDLE;
+      showIdle();
+    }
+    return;
+  }
+
+  if (state == STATE_TAG_SELECT) {
+    // Reachable only from the note list / detail views, where changing a tag on
+    // an existing note is still a deliberate act.
     if (pwrEv == EV_SINGLE) {
       tagCursor = (tagCursor + 1) % max(tagCount, 1);
       showTagSelect(tagCursor);
     }
     if (recEv == EV_SINGLE) {
       saveTag(lastRecNum, tags[constrain(tagCursor, 0, tagCount - 1)]);
-      // The note only counts as pending once tagged: announce it again.
       phonelink::notifyNoteSaved();
       enterUltraSleep();
     }
@@ -985,8 +1136,12 @@ void loop() {
       } else if (settingsCursor == 5) {
         cycleMinRecSecs();
         showSettings(settingsCursor);
+      } else if (settingsCursor == 6) {
+        cfg::setStayAwake(!cfg::stayAwake());
+        Serial.printf("[cfg] stayAwake=%d\n", (int)cfg::stayAwake());
+        showSettings(settingsCursor);
       } else {
-        // row 6: reset
+        // row 7: reset
         resetMenuCursor = 0;
         state = STATE_RESET_MENU;
         showResetMenu(resetMenuCursor);

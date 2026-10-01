@@ -82,6 +82,26 @@ bool setWifi(const String& ssid, const String& pass) {
   return true;
 }
 
+// ── Wi-Fi fallback ───────────────────────────────────────────────────────────────────────────────────────────
+// A second network, used only when the primary cannot be reached.  The phone
+// provisions its own hotspot here so notes still transfer when the two are on
+// different networks.  Absent keys = feature off, and nothing else changes.
+String wifiFallbackSsid() { return prefs.getString("fbssid", ""); }
+String wifiFallbackPass() { return prefs.getString("fbpass", ""); }
+bool   hasWifiFallback() { return wifiFallbackSsid().length() > 0; }
+
+bool setWifiFallback(const String& ssid, const String& pass) {
+  if (ssid.length() == 0) { clearWifiFallback(); return false; }
+  prefs.putString("fbssid", ssid);
+  prefs.putString("fbpass", pass);
+  return true;
+}
+
+void clearWifiFallback() {
+  prefs.remove("fbssid");
+  prefs.remove("fbpass");
+}
+
 bool setOpenAiKey(const String& key) {
   prefs.putString("oaikey", key);
   return true;
@@ -166,6 +186,28 @@ void setGithubAiEnrich(bool on) { prefs.putBool("ghai", on); }
 bool idleTouchRecord()           { return prefs.getBool("idlerec", false); }
 void setIdleTouchRecord(bool on) { prefs.putBool("idlerec", on); }
 
+// ── Stay awake ────────────────────────────────────────────────────────────────────────────────────────────────
+// Never deep-sleep, so the USB-Serial/JTAG peripheral stays powered and esptool
+// can still reach the chip.  Default false — it drains the pack, so it is a
+// debugging aid rather than a mode to leave on.
+// factoryReset() calls prefs.clear() which covers this key automatically.
+bool stayAwake()           { return prefs.getBool("stayawake", false); }
+void setStayAwake(bool on) { prefs.putBool("stayawake", on); }
+
+// ── Note numbering ───────────────────────────────────────────────────────────────────────────────────────────
+// Reserved and committed before a recording opens its file, so the number is
+// spent even if the take is lost.  A gap in the sequence is harmless; handing
+// the same number to two recordings is not.  seedIfMissing is used only on the
+// first call after an upgrade, so numbering continues past whatever is already
+// on the card rather than restarting and overwriting it.
+int claimNoteNumber(uint32_t seedIfMissing) {
+  const char* KEY = "nextnote";
+  if (!prefs.isKey(KEY)) prefs.putUInt(KEY, seedIfMissing);
+  uint32_t next = prefs.getUInt(KEY, 1);
+  prefs.putUInt(KEY, next + 1);
+  return (int)next;
+}
+
 // ── Minimum recording threshold ──────────────────────────────────────────────────────────────────────────────────
 // Valid values stored: 0 (off), 1, 2, 5 seconds.
 // Default 0 = off (keep all recordings).
@@ -179,6 +221,9 @@ void factoryReset() { prefs.clear(); }
 void resetWifi() {
   prefs.remove("ssid");
   prefs.remove("pass");
+  // The fallback is a network too: leaving it behind after a "reset Wi-Fi"
+  // would silently rejoin the phone's hotspot on the next boot.
+  clearWifiFallback();
 }
 
 void resetKeys() {

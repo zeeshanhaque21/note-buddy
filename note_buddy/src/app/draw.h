@@ -29,6 +29,7 @@ void clearWhite();
 void refresh();                  // synchronous: blocks until the panel finishes
 void forceFullRefresh();         // immediate full-waveform pass to clear ghosting
 void refreshAsyncFromBuffer();   // non-blocking partial update of current buffer
+void refreshPartialOnly();       // partial update, never promotes to a full refresh
 bool displayBusy();              // true while a refresh is in progress
 void beginBufferDraw();          // suppress refresh() while drawing buffer for async
 void endBufferDraw();

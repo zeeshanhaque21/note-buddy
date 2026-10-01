@@ -146,15 +146,20 @@ int deleteAllNotes(bool alsoVault) {
   return erased;
 }
 
-int nextNoteNumber() {
-  int maxNum = 0;
-  for (int i=0; i<(int)noteIndex.size(); i++) if (noteIndex[i].num > maxNum) maxNum = noteIndex[i].num;
-  return maxNum + 1;
-}
-
 void saveTag(int num, const char* tag) {
   writeNoteMeta(num, tag);
   addToIndex(num, tag, false);
+}
+
+// A note is indexed the moment its audio lands on the card, not when someone
+// later picks a tag for it.  Tagging is optional metadata the phone can fill
+// in; the recording itself must never depend on a follow-up button press.
+void indexNewNote(int num) {
+  // "Untagged" is the sentinel the tag browser and filters already understand,
+  // so make sure it exists before pointing a note at it.
+  if (tagCount == 0) createDefaultTags();
+  addCustomTag("Untagged");
+  addToIndex(num, "Untagged", false);
 }
 
 // ─── Tags ─────────────────────────────────────────────────────────────────

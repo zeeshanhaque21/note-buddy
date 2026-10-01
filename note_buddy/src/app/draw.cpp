@@ -193,6 +193,17 @@ void refreshAsyncFromBuffer() {
   else display->EPD_DisplayPartTrigger();
 }
 
+// Partial update with no full-refresh promotion, and it does not advance the
+// counter either.  For the recording screen: it is by far the longest-lived
+// screen in the firmware, and a full pass every 40 partials is both a visible
+// whole-panel flash and a ~2 s stall in the SD drain loop.  A take starts from
+// a clean panel anyway (showRecording() -> refresh()), so the cost of skipping
+// it is ghosting that accumulates across a long take — an accepted trade for
+// a screen that is only on while someone is recording.
+void refreshPartialOnly() {
+  display->EPD_DisplayPartTrigger();
+}
+
 // ─── Large digit renderer ──────────────────────────────────────────────────
 
 void drawBigDigit(int x, int y, int w, int h, char d, uint8_t c) {

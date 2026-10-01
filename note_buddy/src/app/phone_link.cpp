@@ -84,6 +84,9 @@ static uint32_t  s_lastReqMs    = 0;
 static bool      s_wifiConnecting = false;
 static bool      s_ntpPending     = false;   // SNTP started, waiting for the first reply
 static uint32_t  s_wifiConnectStart = 0;
+// Which network the current/last attempt was on: 0 = home, 1 = the phone's
+// hotspot.  Declared with the rest of the state because statusJson() reports it.
+static uint8_t   s_wifiNet = 0;
 static String    s_ip;
 static WebServer s_http(80);
 static bool      s_mdnsStarted  = false;
@@ -135,9 +138,6 @@ static String randomHex(size_t bytes) {
   return out;
 }
 
-// "USB power present" per the protocol: charging by voltage, or a USB host.
-// Voltage alone misses a full pack on USB, which then never advertises.
-static bool usbPowered() { return isBatteryCharging() || Serial.isPlugged(); }
 
 static int pendingCount() {
   int n = 0;
@@ -179,13 +179,17 @@ static const char* wifiStateStr() {
 static String statusJson() {
   JsonDocument doc;
   doc["bat"]     = readBatteryPercent();
-  doc["chg"]     = usbPowered();
+  doc["chg"]     = isBatteryCharging();
   doc["rec"]     = (state == STATE_RECORDING);
   doc["pending"] = pendingCount();
   doc["wifi"]    = wifiStateStr();
   doc["ip"]      = s_wifiUp ? s_ip : "";
   doc["port"]    = 80;
-  doc["ssid"]    = cfg::wifiSsid();
+  doc["ssid"]    = s_wifiNet == 1 ? cfg::wifiFallbackSsid() : cfg::wifiSsid();
+  // Which network the device is actually on, so the app can say "reachable on
+  // the hotspot" rather than leaving the user wondering why the LAN address
+  // does not answer.
+  doc["net"]     = s_wifiUp ? (s_wifiNet == 1 ? "fallback" : "home") : "";
   String out;
   serializeJson(doc, out);
   return out;
@@ -198,7 +202,7 @@ static String infoJson() {
   doc["fw"]   = FIRMWARE_VERSION;
   doc["mac"]  = s_macStr;
   doc["bat"]         = readBatteryPercent();
-  doc["chg"]         = usbPowered();
+  doc["chg"]         = isBatteryCharging();
   doc["sd_used_mb"]  = (uint32_t)(SD_MMC.usedBytes() / (1024ULL * 1024ULL));
   doc["sd_total_mb"] = (uint32_t)(SD_MMC.totalBytes() / (1024ULL * 1024ULL));
   doc["notes"]       = (int)noteIndex.size();
@@ -378,7 +382,7 @@ static void bleStop() {
 }
 
 static void updateAdvertising() {
-  bool needAdv = s_pairing || s_connected || millis() < s_advUntil || usbPowered();
+  bool needAdv = s_pairing || s_connected || millis() < s_advUntil || isBatteryCharging();
   if (needAdv) bleStart();
   if (!s_bleUp) return;
 
@@ -478,6 +482,21 @@ static void handleCommand(const String& body) {
     if (s_wifiUp) sendResponse(id, true, nullptr, "ip", s_ip.c_str());
     else          s_pendingWifiId = (uint16_t)id;
 
+  } else if (!strcmp(op, "wifi_fallback")) {
+    // The phone provisions its own hotspot here, so notes still transfer when
+    // the two are on different networks.  An empty ssid clears it.
+    const char* fbSsid = doc["ssid"] | "";
+    const char* fbPass = doc["pass"] | "";
+    if (!strlen(fbSsid)) {
+      cfg::clearWifiFallback();
+      sendResponse(id, true, nullptr, "fallback_cleared", "1");
+      return;
+    }
+    if (!cfg::setWifiFallback(fbSsid, fbPass)) { sendResponse(id, false, "wifi_failed"); return; }
+    // Only bring it up if the home network is not already working: a fallback
+    // that hijacks a working primary would move the device off-LAN for nothing.
+    if (!s_wifiUp) { wifiUp(); }
+    sendResponse(id, true, nullptr, "fallback_set", "1");
   } else if (!strcmp(op, "rotate_token")) {
     phonelink::rotateToken();
     sendResponse(id, true, nullptr, "token", s_token.c_str());
@@ -523,16 +542,26 @@ static void sendErr(int code, const char* err) {
 
 static void touchWifiActivity() { s_lastReqMs = millis(); }
 
+// Bring up one of the two configured networks.  The home network is preferred;
+// the fallback is the phone's hotspot, provisioned over BLE.
+static void wifiBeginNetwork(uint8_t which) {
+  s_wifiNet = which;
+  s_wifiConnecting = true;
+  s_wifiConnectStart = millis();
+  if (which == 1) WiFi.begin(cfg::wifiFallbackSsid().c_str(), cfg::wifiFallbackPass().c_str());
+  else            WiFi.begin(cfg::wifiSsid().c_str(), cfg::wifiPass().c_str());
+}
+
 static void wifiUp() {
   if (s_wifiUp) { s_lastReqMs = millis(); return; }
-  if (!cfg::hasWifi()) { s_httpUp = false; }
+  if (!cfg::hasWifi() && !cfg::hasWifiFallback()) { s_httpUp = false; }
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(false);
   if (cfg::hasWifi()) {
-    s_wifiConnecting = true;
-    s_wifiConnectStart = millis();
-    WiFi.begin(cfg::wifiSsid().c_str(), cfg::wifiPass().c_str());
+    wifiBeginNetwork(0);
+  } else if (cfg::hasWifiFallback()) {
+    wifiBeginNetwork(1);
   }
   if (!s_httpUp) {
     httpSetupRoutes();
@@ -922,6 +951,13 @@ static void httpSetupRoutes() {
 
 namespace phonelink {
 
+void suspend() {
+  s_pairing = false;
+  s_advUntil = 0;
+  wifiDown();
+  bleStop();
+}
+
 void begin() {
   plPrefs.begin(PL_NS, false);
 
@@ -1019,13 +1055,26 @@ void loop() {
     }
   }
 
-  // Deferred "wifi"/"wifi_up" command timeout.
-  if (s_pendingWifiId && s_wifiConnectStart &&
+  // Connect timeout. The home network is tried first; if it does not come up
+  // and a fallback (the phone's hotspot) is provisioned, try that before
+  // reporting failure.  Independent of s_pendingWifiId so it also applies to a
+  // wifi_up the app triggered on its own.
+  if (s_wifiConnecting && s_wifiConnectStart &&
       now - s_wifiConnectStart >= PL_WIFI_CONNECT_MS) {
-    s_wifiConnecting = false;
-    sendResponse(s_pendingWifiId, false, "wifi_failed");
-    s_pendingWifiId = 0;
-    publishStatus();
+    if (s_wifiNet == 0 && cfg::hasWifiFallback()) {
+      Serial.println("[phone] wifi primary unreachable, trying fallback");
+      WiFi.disconnect(true);
+      delay(50);
+      wifiBeginNetwork(1);
+      publishStatus();
+    } else {
+      s_wifiConnecting = false;
+      if (s_pendingWifiId) {
+        sendResponse(s_pendingWifiId, false, "wifi_failed");
+        s_pendingWifiId = 0;
+      }
+      publishStatus();
+    }
   }
 
   // Serve HTTP while up.
@@ -1043,7 +1092,7 @@ void loop() {
   static uint32_t lastAdvCheck = 0;
   if (now - lastAdvCheck > 3000) {
     lastAdvCheck = now;
-    bool usb = usbPowered();
+    bool usb = isBatteryCharging();
     if (usb && !s_advertising) updateAdvertising();
     else if (!usb && !s_pairing && !s_connected && s_advUntil == 0 && s_advertising) {
       updateAdvertising();   // handles stop()

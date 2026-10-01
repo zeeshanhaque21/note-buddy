@@ -429,6 +429,30 @@ All runtime config lives in NVS (namespace **`notebuddy`**) and is set via the p
 |---|---|---|
 | `idlerec` | `false` | When `true`, tapping the idle screen starts a recording. Disabled by default to prevent accidental pocket recordings. Toggle via **Settings → "idle rec"** — no reflash required. |
 
+### Staying reachable over USB
+
+| NVS key | Default | Description |
+|---|---|---|
+| `stayawake` | `false` | When `true`, the device never deep-sleeps. Toggle via **Settings → "stay awake"** — no reflash required. |
+
+Deep sleep cuts the USB-Serial/JTAG PHY. Because the board also latches its own
+power from the battery, the port then stays dead until someone presses a button,
+and `esptool` reports "No serial data received". That is the recovery ritual
+documented in the v1.6.6 notes. **Settings → "stay awake"** turns it off, so a
+board under development stays enumerable without a button press.
+
+### What "USB present" actually means here
+
+`isBatteryCharging()` treats `Serial.isPlugged()` as a charge signal, but on this
+core it is `usb_serial_jtag_is_connected()` — *a USB host is talking to us*, not
+*a cable is plugged in*. Close the serial port and it goes false again, even
+with the cable seated and the pack topping up.
+
+That is fine for the bolt on screen while something is connected, but it means
+**the device will still deep-sleep on a USB cable when nothing is reading the
+port.** If you need it to stay enumerable, use `stayawake` rather than relying
+on `isBatteryCharging()`.
+
 Timezone is set at compile time via `DEVICE_TZ_POSIX` in `config.h`. The default is US Pacific (`PST8PDT,M3.2.0,M11.1.0`). Common alternatives are documented inline in `config.h`.
 
 ### Compile-time flags (`config.h`)
@@ -436,6 +460,221 @@ Timezone is set at compile time via `DEVICE_TZ_POSIX` in `config.h`. The default
 | Flag | Default | Description |
 |---|---|---|
 | `DEVICE_TZ_POSIX` | `PST8PDT,M3.2.0,M11.1.0` | POSIX TZ string for your timezone. Controls note timestamps and calendar event times. Common examples are in `config.h`. Change before compiling. |
+
+
+---
+
+## 🎙️ Recording pipeline
+
+Recording streams to the SD card as it goes. It does **not** accumulate the
+take in RAM and write it at the end, so duration does not cost memory.
+
+```
+I2S/ES7210 ──8 KB──> recProducerTask (core 0) ──4 KB──> PSRAM ring (256 KB)
+                                                          │
+                                     drain() in record() ──┴──> SD_MMC f.write()
+```
+
+| Piece | Size | Notes |
+|---|---|---|
+| `sbuf` | 8 KB | stereo capture, internal heap |
+| `mbuf` | 4 KB | downmixed to mono before it goes in the ring |
+| ring (`REC_RING_LEN`) | 256 KB | PSRAM, ≈8 s of audio at 16 kHz mono 16-bit |
+| producer stack | 6 KB | pinned to core 0 |
+
+Total live footprint ≈274 KB, **fixed for the whole take** — it is allocated
+when `record()` starts and freed when it returns. An hour is ~115 MB of WAV
+(32 KB/s) and costs exactly as much RAM as a ten-second clip.
+
+The ring is sized to absorb the worst stall in the drain path, not just a slow
+SD write. Two things block the drain for seconds: the `fsync` in `writeHeader()`
+every `REC_HDR_EVERY_MS` (60 s), and `forceFullRefresh()` on the recording
+screen, which holds the panel in full-waveform mode until it settles. If the
+ring is still full after `REC_SEND_TIMEOUT_MS`, the chunk is dropped and counted;
+the take then logs `[Rec] IMPAIRED: N chunks dropped` when it ends.
+
+The 44-byte WAV header is rewritten at the start, every 60 s, and at the end, so
+a power cut loses at most that much. `repairWavHeaders()` runs at boot and fixes
+whatever is still stale from the file length.
+
+### Reading a crash dump
+
+The Arduino ESP32 core is built with `CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH` and
+`CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF`, so a panic writes an ELF core to the
+`coredump` partition at `0x610000` (1 MB). If the device resets unexpectedly and
+the serial log shows a panic reason but no trace, pull the dump:
+
+```sh
+esptool.py --port /dev/cu.usbmodemXXXX read_flash 0x610000 0x100000 coredump.bin
+xtensa-esp-elf-gdb build/note_buddy.elf coredump.bin
+```
+
+Note that coredumps only cover panics. A watchdog reset or a brownout leaves no
+dump, so capture the serial log during the reproduction with
+`tools/serial_tail.py`.
+
+## 🔋 Battery and charging
+
+There is no charge-status pin, fuel gauge or PMIC on this board, so charging is
+**inferred**. `readBatteryStatus()` in `src/app/battery.cpp` is the single place
+that decides, and it is a disjunction:
+
+```c
+charging = Serial.isPlugged() || batteryVoltage > 4.30f
+```
+
+The USB plug is the load-bearing half. A LiPo under CC/CV rests at ~4.20 V, so
+voltage alone only clears the threshold for a moment near the top of a charge —
+an earlier version tested voltage alone and the lightning bolt essentially never
+appeared. `Serial.isPlugged()` reads VBUS off the S3's USB-Serial-JTAG
+peripheral, and a USB plug is what drives the charger on this board anyway.
+
+The same predicate gates deep sleep (`sleep.cpp`) and OTA
+(`phone_link.cpp`), so a board on USB stays awake and can accept an OTA even
+with a full pack.
+
+`readBatteryVoltage()` averages 16 ADC reads with a 2 ms delay each — about
+32 ms of blocking. Call `readBatteryStatus()` rather than
+`readBatteryPercent()` and `isBatteryCharging()` back to back, or you pay for
+two ADC passes. Anything on a repaint path should cache the result; the
+recording screen's corner badge samples once a second for exactly this reason.
+
+## 🔋 Power during recording
+
+The recording screen is the only place in the firmware that repaints in a loop,
+so it dominates the display's energy budget. Two things follow from the panel's
+physics:
+
+- **E-paper is bistable.** The displayed image holds with essentially no power
+  (< 0.02 mW). The entire cost is paid in the *transition* — a partial update
+  drives the whole panel for ~0.3 s, a full refresh for ~2 s.
+- **So the saving is in not repainting, not in repainting more cheaply.**
+
+The level meter is therefore quantised to `METER_STEPS` positions with a
+deadband (`METER_HYST`), and `showRecordingLive()` only drives the panel when
+the step or the charge badge actually changes. It used to ease a float radius
+on every tick, which meant the picture differed every tick even when the input
+level was identical, so the panel refreshed continuously regardless of silence.
+
+Measured with `tools/meter_step_test.cpp`:
+
+| Sequence | Repaints |
+|---|---|
+| 1000 ticks of silence | **1** (was 1000) |
+| Level oscillating on a step boundary | ≤ 2 (the deadband holds) |
+| Artificial maximum-swing sequence, 200 ticks | 55 (27.5%) |
+
+An earlier version of this code refreshed the panel **47% of the time** during
+a recording — 40 partials plus a full refresh every 30 s, from
+`FULL_REFRESH_EVERY = 40` in `draw.cpp`. Note that the *partials* are ~80% of
+the display energy; the full refreshes are the visible ones, not the expensive
+ones.
+
+This is worth a few percent of total recording power, not more. The panel draws
+~8–20 mA while refreshing against a system that runs 80–240 mA, so it is a
+small slice. See the CPU-clock section for the larger term.
+
+```sh
+c++ -std=c++17 -O1 -o /tmp/meter_test tools/meter_step_test.cpp && /tmp/meter_test
+```
+
+### What is *not* a power win, contrary to expectation
+
+**Turning BLE off during a recording does almost nothing.** `updateAdvertising()`
+is only ever called from `phonelink::loop()`, and `record()` runs synchronously
+inside `loop()` — so the whole advertising state machine is frozen for the
+duration of a take. Whether the radio is even on depends on the state when
+recording started: on battery, unconnected, and outside a post-save window
+(`PL_RECORD_ADV_MS` = 5 min) the device is already not advertising. The radio is
+idle for the hour. Only recording *on USB* keeps BLE up, because
+`isBatteryCharging()` deliberately holds it there.
+
+## 🔁 Always-on capture
+
+Long-press **REC** on the idle screen to start. It confirms first, because it
+costs battery all day. **Any button** ends it — and only *then* asks, because
+the capture loop blocks the main loop exactly as `record()` does, so it closes
+and indexes the open note before handing control back. A mis-press cannot cost
+a take; answering "no" just resumes.
+
+Notes are cut automatically:
+
+| Rule | Value | Where |
+|---|---|---|
+| Speech threshold | level 54 of 152 | `Segmenter::Config::speechLevel` |
+| Onset debounce | 300 ms | `debounceFrames` |
+| Pre-roll kept before the first word | 200 ms | `preRollMs` |
+| Silence kept after a word | 200 ms | `pauseKeepMs` |
+| Longer pauses | dropped | `pauseKeepMs` |
+| Silence that closes a note | 5 min | `splitMs` |
+
+One WAV per note. A pause is never a reason to start a new note — only five
+minutes of silence is.
+
+### Where the threshold came from
+
+Measured from the 30 notes on a real card, not guessed. The pooled histogram is
+useless on its own: it mixes two populations into one smooth continuum. Split
+them and the gap appears:
+
+```
+room tone   note_032.wav, 1284 s   p50=27  p75=38  p90=50  p95=60
+speech      24 files,     392 s    p25=12  p50=39  p75=92  p90=152
+```
+
+With the 300 ms debounce, threshold 54 leaves 0.94% of room-tone frames
+speaking; below 48 the false-positive rate triples every 6 steps. The
+reassuring part: room tone never sustains a run longer than the debounce
+itself, at any threshold — so noise cannot trip the five-minute splitter.
+
+**Caveat:** that is 21 minutes of one room at one time. A fan, traffic or a
+different room moves the floor, which is why it lives in `segmenter.h` rather
+than as a literal buried in the recorder.
+
+### `pauseKeepMs` picks between two readings of the spec
+
+"Trim silence longer than 5 s" can mean keep 5 s of each pause and drop the
+excess, or drop any pause over 5 s entirely. On a typical day those differ by
+roughly 40% of stored audio. The default is 200 ms (drop entirely); set
+`pauseKeepMs = 5000` for the other. Both are covered by tests.
+
+### Why the decision lives in its own file
+
+`src/app/segmenter.{h,cpp}` has no I/O, no timing and no FreeRTOS in it —
+the whole behaviour is a function of the incoming level sequence, so it can be
+tested on a host against synthetic audio. The recorder is only plumbing.
+
+```sh
+c++ -std=c++17 -O1 -I note_buddy/src/app -o /tmp/seg \
+    note_buddy/src/app/segmenter.cpp tools/segmenter_test.cpp && /tmp/seg
+```
+
+To re-derive the threshold from a card full of your own recordings:
+
+```sh
+c++ -std=c++17 -O2 -o /tmp/vad tools/vad_analyze.cpp
+/tmp/vad note_*.wav                       # distribution and a threshold sweep
+c++ -std=c++17 -O2 -o /tmp/vadthr tools/vad_threshold.cpp
+/tmp/vadthr room_tone.wav speech1.wav ...  # debounced, per population
+```
+
+## 🖥️ Previewing screens on the Mac
+
+`tools/screen-sim/render.sh` compiles the real `draw.cpp` / `ui.cpp` /
+`battery.cpp` against host stubs and renders every screen to a PNG contact
+sheet, so UI changes can be checked without flashing hardware.
+
+```sh
+tools/screen-sim/render.sh            # -> firmware/note-buddy/build/screens/sheet.png
+```
+
+The stub `millis()` is a **virtual clock** that only moves when `sim.cpp` moves
+it. Anything throttled on `millis()` — the charge badge samples once a second —
+will render its stale value unless the screen lambda advances `simClockMs`
+first. Add a screen by appending a `{name, lambda}` pair to the `screens` vector
+in `sim.cpp`.
+
+---
 
 ---
 
@@ -450,3 +689,7 @@ Timezone is set at compile time via `DEVICE_TZ_POSIX` in `config.h`. The default
 - **NVS namespace mismatch after upgrading from Forrest Note** → the namespace changed from `forrest` to `notebuddy`. Do a full flash-erase (`esptool.py erase_flash`) before flashing Note Buddy for the first time, then re-provision via the portal.
 - **OTA stuck on "Connecting"** → ensure your GitHub token (`ghtok`) is set in the portal — the OTA download requires it to authenticate the release asset. Check the serial monitor for `[OTA]` log lines to see the HTTP status returned.
 - **OTA flash failed** → the device stays on the current firmware automatically. Check the serial monitor for `[OTA] CDN HTTP` and `Update.begin/write/end` error strings. Most common cause is a low-battery condition mid-flash — keep the device plugged in.
+- **Device crashed during a long recording** → check the serial log for `[Rec] IMPAIRED:`. If it is absent the take drained cleanly, so the reset was not the SD write path — pull the core dump (see *Reading a crash dump* above) and capture the serial log over the reproduction. Note that `record()` runs synchronously inside `loop()`, so `phonelink::loop()` and `checkBatteryWarning()` do not run during a take; nothing else services the device until it returns.
+- **Audio has silent gaps in a long take** → the ring overflowed. The count is reported at the end of the take as `[Rec] IMPAIRED: N chunks dropped (ring full)`. Raising `REC_RING_LEN` in `config.h` adds depth; the cost is PSRAM, which is not the constraint at 256 KB of 8 MB.
+- **Device says "REC FAIL" but a note exists** → the SD card stopped accepting writes partway through. The truncated WAV is still on the card and `repairWavHeaders()` will fix its header at next boot, but the take has a hole in it.
+- **Charging bolt never appears** → charging is inferred as `Serial.isPlugged() || V > 4.30 V`. A pack that reads low because it is nearly flat will not show the bolt on battery power alone, since there is no charge-status pin on this board to say otherwise. Confirm with the `battery`/`charging` fields in the portal's device info.

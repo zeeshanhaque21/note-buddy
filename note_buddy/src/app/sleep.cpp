@@ -5,6 +5,7 @@
 #include "sleep.h"
 #include "ui.h"
 #include "battery.h"
+#include "config_store.h"
 #include "network.h"
 #include "phone_link.h"
 #include "../../sounds.h"
@@ -19,14 +20,24 @@ void resetActivity() {
 }
 
 void enterUltraSleep() {
+  // Settings -> "stay awake" outranks every other reason to sleep.  The guard
+  // lives here rather than at the checkAutoSleep() call site because
+  // enterUltraSleep() is also reached directly from the button handlers, and
+  // those paths would otherwise deep-sleep the device with stay-awake on.
+  if (cfg::stayAwake()) {
+    Serial.println("[sleep] stay awake, sleep suppressed");
+    resetActivity();
+    return;
+  }
   // Never deep-sleep while USB power is present.  Deep sleep cuts the
   // USB-Serial/JTAG PHY, so a board on USB power becomes unreachable over
   // serial and BLE while still apparently "plugged in".  isBatteryCharging()
-  // alone is unreliable: a full pack settles below its charge threshold while
-  // still on USB, so also check the USB-CDC plug state.
+  // covers the USB plug as well as a pack above its charge voltage, which is
+  // what this check needs — a full pack settles below the charge threshold
+  // while still on USB.
   // Same for a fresh note the paired phone has not fetched yet: deep sleep would
   // end the 5-minute advertising window promised by the phone link protocol.
-  bool usb = isBatteryCharging() || Serial.isPlugged();
+  bool usb = isBatteryCharging();
   if (usb || phonelink::holdAwake()) {
     Serial.println(usb ? "[sleep] USB power present, sleep suppressed"
                        : "[sleep] waiting for the phone to fetch a new note");
@@ -127,6 +138,9 @@ void checkAutoSleep() {
 #endif
   if (transferServerActive) return;
   if (state == STATE_RECORDING) return;
+  // "stay awake" is enforced inside enterUltraSleep(), which is also reachable
+  // straight from the button handlers; checking it here too would just be a
+  // second place to forget it.
   if (millis() - lastActivityMs >= ULTRA_SLEEP_MS) {
     enterUltraSleep();
   }

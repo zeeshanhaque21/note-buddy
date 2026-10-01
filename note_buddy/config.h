@@ -60,8 +60,24 @@
 #define SAMPLE_RATE      16000
 #define REC_BUF          (8 * 1024)
 #define MAX_REC_MS       (12UL * 60UL * 60UL * 1000UL) // hard cap on a single recording (12 h, ~1.38 GB)
-#define REC_RING_LEN     (96 * 1024)              // PSRAM ring to absorb SD write stalls
+#define REC_RING_LEN     (256 * 1024)             // PSRAM ring; see the note below
 #define REC_HDR_EVERY_MS 60000                    // refresh WAV header sizes this often while recording
+// The ring has to absorb the worst stall the drain loop can suffer, not just a
+// slow SD write.  16 kHz mono 16-bit is 32 KB/s, so 256 KB is 8 s of audio.
+// Two things can block the drain for seconds at a time: the fsync in
+// writeHeader() every REC_HDR_EVERY_MS, and forceFullRefresh() on the recording
+// screen, which holds the panel in full-waveform mode until it settles.  At the
+// old 96 KB (3 s) a single one of those overran the ring and dropped audio.
+// How long the capture task will block on a full ring before dropping a chunk.
+// Below the ring's capacity in time (8 s) so a stalled drain is reported rather
+// than absorbed forever, and well above a normal SD write.
+#define REC_SEND_TIMEOUT_MS 4000
+
+// Refuse to start a recording below this much free space.  ~10 minutes of audio
+// at 32 KB/s, so a take that starts has somewhere to go.  A full card is a
+// real failure mode for always-on capture, which is what fills them.
+#define REC_MIN_FREE_BYTES (20UL * 1024UL * 1024UL)
+
 #define MIC_GAIN_DB      45.0f                    // ES7210 input gain
 // Cloud STT (Whisper) rejects uploads over 25 MB; leave room for the multipart
 // wrapper. Notes longer than this (about 13.6 min) can only be transcribed on
@@ -104,17 +120,6 @@
 // Timezone  —  POSIX TZ string
 // ---------------------------------------------------------------------------
 #define DEVICE_TZ_POSIX  "PST8PDT,M3.2.0,M11.1.0"   // US Pacific (UTC-8 / UTC-7 DST)
-
-// ---------------------------------------------------------------------------
-// Settings menu row count
-// ---------------------------------------------------------------------------
-// Bump this when adding or removing rows from the showSettings() rendering
-// and corresponding input handler in note_buddy.ino.
-//
-// Rows (0-based):
-//   0 Sounds | 1 Transfer | 2 Device | 3 Phone | 4 Idle Rec | 5 Min Rec | 6 Reset
-//
-#define SETTINGS_COUNT  7
 
 /* Firmware version — bump here only; FW_VERSION is an alias for back-compat */
 #define FIRMWARE_VERSION  "v1.8.0"

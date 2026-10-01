@@ -46,18 +46,35 @@ int batteryPercentFromVoltage(float v) {
   return 100;
 }
 
-int readBatteryPercent() {
-  float v = readBatteryVoltage();
-  if (v <= 0.1f) return -1;
-  return batteryPercentFromVoltage(v);
+
+// Charge detection.  This board has no charge-status pin and no fuel gauge
+// (see docs/HARDWARE.md), so charging has to be inferred — and the inference
+// has to be good, because it also gates deep sleep and OTA.
+//
+// Voltage alone is not enough: a LiPo under CC/CV rests at ~4.20 V, so a pack
+// being charged all the way to termination reads 4.20 V and only clears
+// BAT_CHARGE_V for a moment near the top.  A USB plug is the signal that is
+// actually reliable here — it is what drives the charger on this board — and
+// Serial.isPlugled() reads VBUS off the S3's USB-Serial-JTAG peripheral.  A
+// pack above BAT_CHARGE_V still counts on its own, for a charger the board
+// cannot see.
+static const float BAT_CHARGE_V = 4.30f;
+
+bool isBatteryCharging() {
+  if (Serial.isPlugged()) return true;
+  return readBatteryVoltage() > BAT_CHARGE_V;
 }
 
-// No dedicated charge-status pin on this board. A LiPo only sits above ~4.30 V
-// while a charger is actively pushing it (it rests at ~4.2 V), so use that as a
-// charging heuristic.
-bool isBatteryCharging() {
-  return readBatteryVoltage() > 4.30f;
+BatteryStatus readBatteryStatus() {
+  BatteryStatus s = { -1, false };
+  if (Serial.isPlugged()) s.charging = true;
+  float v = readBatteryVoltage();
+  if (v > BAT_CHARGE_V) s.charging = true;
+  if (v > 0.1f) s.percent = batteryPercentFromVoltage(v);
+  return s;
 }
+
+int readBatteryPercent() { return readBatteryStatus().percent; }
 
 // A 1 px track with a 4 px charge arc from 12 o'clock clockwise, filled pixel by pixel (by radius and angle) so
 // the arc edge is smooth instead of a chain of dots.

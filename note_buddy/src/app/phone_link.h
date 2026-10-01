@@ -16,6 +16,9 @@ namespace phonelink {
 // whether a bond already exists.  Does NOT start the BLE stack.
 void begin();
 
+// Shut down both radios without erasing bonds or config (power diagnostics).
+void suspend();
+
 // Call once per loop() tick.  Services advertisement windows, the pairing-mode
 // timeout, the Wi-Fi idle shutdown and the HTTP server poll.
 void loop();

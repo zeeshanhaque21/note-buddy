@@ -7,8 +7,8 @@ void   addToIndex(int num, const char* tag, bool hasText);
 void   updateIndexHasText(int num);
 void   deleteNote(int num);
 int    deleteAllNotes(bool alsoVault = false);   // wipe all notes off SD; alsoVault also queues vault deletes. returns count
-int    nextNoteNumber();
 void   saveTag(int num, const char* tag);
+void   indexNewNote(int num);   // index a finished recording, tagged "Untagged"
 
 void   loadTags();
 void   saveTagsToFile();
