@@ -37,3 +37,11 @@ The real record/sleep/timer-wake/transfer/ack sample remains pending.
 Device-hotspot transport is not implemented in this PR yet; existing phone-hotspot/LAN transfer stays compatible.
 
 Refs #7.
+
+## Screen evidence
+
+![Notes waiting with timed retry](https://github.com/zeeshanhaque21/note-buddy/blob/28b631c148aa437dd5e554dfbf2f49194d9ead24/docs/49-notes-waiting.png?raw=true)
+
+![Retry exhaustion retains button wake](https://github.com/zeeshanhaque21/note-buddy/blob/28b631c148aa437dd5e554dfbf2f49194d9ead24/docs/50-sync-exhausted.png?raw=true)
+
+![Button wake offers sync](https://github.com/zeeshanhaque21/note-buddy/blob/28b631c148aa437dd5e554dfbf2f49194d9ead24/docs/51-sync-offer.png?raw=true)
