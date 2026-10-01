@@ -60,8 +60,9 @@ Build the production firmware:
 arduino-cli compile --fqbn 'esp32:esp32:esp32s3:PSRAM=opi,PartitionScheme=custom,CDCOnBoot=cdc,FlashSize=8M' --build-path build/power-lifecycle note_buddy
 ```
 
-The initial production build passed before the final button/deadline refinements.
+Both the initial production build and the final button/deadline refinement build passed.
+The final image uses 1,807,746 bytes of flash and 99,736 bytes of static RAM.
 Host tests cover pending reconciliation, partial acknowledgement, backoff, exhaustion, reset, stalled sessions and elapsed-time wraparound.
 The simulator rendered 54 screens; the notes-waiting and sync-offer screens were visually inspected.
-The final build, hardware record/sleep/timer-wake/phone-transfer/acknowledgement sample and battery-powered retry exhaustion are not yet established.
+The hardware record/sleep/timer-wake/phone-transfer/acknowledgement sample and battery-powered retry exhaustion are not yet established.
 The inline USB power measurements and validated sweep remain available, but they are not proof of this new lifecycle.

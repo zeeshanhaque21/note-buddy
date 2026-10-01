@@ -26,3 +26,14 @@ Host-test the pure retry/pending policy, including partial transfers, failed tra
 Validate one complete record, sleep, timed wake, transfer and acknowledgement on the real device and paired phone before longer or repeated runs.
 Use an accelerated timer only in explicit test builds; production backoff must remain approximately five minutes initially.
 Do not infer battery life from USB-input power readings.
+
+## Current status
+
+Implemented the RTC pending snapshot, 30-second discovery windows, three-minute stalled-session ceiling, 5/10/20/40-minute retry backoff and fifth-failure exhaustion.
+Added the notes-waiting/sync-offer screens, durable-ACK readback guard and 80 MHz always-on capture with automatic clock restoration.
+Fixed Settings touch targets to match its eight rendered rows and repaired CI's missing NimBLE dependency.
+The host policy/deadline checks pass and the final production build passed.
+The real record/sleep/timer-wake/transfer/ack sample remains pending.
+Device-hotspot transport is not implemented in this PR yet; existing phone-hotspot/LAN transfer stays compatible.
+
+Refs #7.
